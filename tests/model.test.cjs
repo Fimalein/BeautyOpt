@@ -1,0 +1,7 @@
+"use strict";
+const test=require("node:test"), assert=require("node:assert/strict"), m=require("../app/model.js");
+test("deterministic rendering and JSON round trip",()=>{const a=m.defaults(), b=m.validate(JSON.parse(JSON.stringify(a)));assert.deepEqual(a,b);assert.equal(m.render(a),m.render(b));});
+test("every parameter changes rendering at its bounds",()=>{for(const [k,l,min,max] of m.specs){const a=m.defaults(),b=m.defaults();a.identity[k]=min;b.identity[k]=max;assert.notEqual(m.render(a),m.render(b),k);}});
+test("reject invalid version, missing/extra keys, invalid values",()=>{for(const invalid of [null,{}, {...m.defaults(),schemaVersion:2}, {...m.defaults(),identity:{} }])assert.throws(()=>m.validate(invalid));for(const value of [NaN,Infinity,"100",1,1000,100.5]){const a=m.defaults();a.identity.eyeWidth=value;assert.throws(()=>m.validate(a));}const a=m.defaults();a.identity.extra=1;assert.throws(()=>m.validate(a));});
+test("eye width does not change nose or mouth geometry",()=>{const a=m.defaults(),b=m.defaults();b.identity.eyeWidth=115;const x=m.geometry(a),y=m.geometry(b);assert.deepEqual(x.nose,y.nose);assert.deepEqual(x.mouth,y.mouth);assert.equal(x.w,y.w);assert.notEqual(x.eyes[0].width,y.eyes[0].width);});
+test("extreme inputs yield finite SVG",()=>{for(const index of [2,3]){const a=m.defaults();for(const s of m.specs)a.identity[s[0]]=s[index];assert.doesNotMatch(m.render(a),/NaN|Infinity/);}});
