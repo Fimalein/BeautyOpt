@@ -221,3 +221,21 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# BeautyOpt: private data and generated artifacts
+/private/
+/data/
+/uploads/
+/exports/
+/models/
+/checkpoints/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+.env.*
+!.env.example
+node_modules/
