@@ -2,7 +2,7 @@
 let model=FaceModel.defaults();
 const face=document.getElementById("face"), controls=document.getElementById("controls"), status=document.getElementById("status"), guides=document.getElementById("guides");
 const widgets=new Map();
-const groups=[["輪郭",0,4],["目",4,9],["眉",9,12],["鼻・口",12,17]];
+const groups=[["輪郭",0,4],["目",4,9],["眉",9,12],["鼻・口",12,17],["目元の詳細",17,21],["眉・鼻・口の詳細",21,24]];
 function draw(){
   face.innerHTML=FaceModel.render(model);
   if(!guides.checked)return;
@@ -10,7 +10,7 @@ function draw(){
   const layer=document.createElementNS(ns,"g");layer.setAttribute("class","guide-layer");layer.setAttribute("aria-hidden","true");
   function add(tag,attrs){const el=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));layer.append(el);}
   add("line",{x1:g.cx,y1:g.top,x2:g.cx,y2:g.bottom});
-  for(const y of [g.eyes[0].y,g.nose.y,g.mouth.y])add("line",{x1:g.cx-g.w,y1:y,x2:g.cx+g.w,y2:y});
+  for(const y of [...new Set([g.eyes[0].y,g.eyes[1].y,g.nose.y,g.mouth.y])])add("line",{x1:g.cx-g.w,y1:y,x2:g.cx+g.w,y2:y});
   for(const p of [...g.eyes,g.nose,g.mouth,{x:g.cx,y:g.top},{x:g.cx,y:g.bottom}])add("circle",{cx:p.x,cy:p.y,r:2.3});
   face.querySelector("svg").append(layer);
 }
@@ -51,7 +51,7 @@ document.getElementById("export").addEventListener("click",()=>{
 });
 document.getElementById("import").addEventListener("change",async(event)=>{
   const file=event.target.files[0];if(!file)return;
-  try{if(file.size>32768)throw Error("ファイルが大きすぎる");const next=FaceModel.validate(JSON.parse(await file.text()));model=next;refresh();status.textContent="読み込み完了。";}
+  try{if(file.size>32768)throw Error("ファイルが大きすぎる");const next=FaceModel.importModel(JSON.parse(await file.text()));model=next;refresh();status.textContent="読み込み完了。";}
   catch(e){status.textContent="読み込み失敗：無効なモデル形式。";}finally{event.target.value="";}
 });
 refresh();
