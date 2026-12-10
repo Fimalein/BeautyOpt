@@ -2,7 +2,7 @@ name: Model tests
 on:
   pull_request:
   push:
-    branches: [main, feat/m1-face-editor, feat/m2-hair-editor]
+    branches: [main, feat/m1-face-editor, feat/m2-hair-editor, feat/m2-makeup-comparison]
 permissions:
   contents: read
 jobs:
