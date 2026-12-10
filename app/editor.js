@@ -158,6 +158,18 @@ function setupInverseFit(){
     Object.assign(input,{id:"fit-"+key,type:"number",step:"any",min:-1000,max:1000,placeholder:"未指定"});
     input.addEventListener("input",invalidate);value.append(input);row.append(cell,value);body.append(row);fields.set(key,input);
   }
+  const photoInput=document.getElementById("fit-photo-import");
+  photoInput.addEventListener("change",async()=>{
+    const file=photoInput.files[0];if(!file)return;
+    try{
+      if(file.size>8192)throw Error("size");
+      const targets=PhotoTargets.parse(JSON.parse(await file.text()));
+      invalidate();
+      for(const [key,input] of fields)input.value=Object.hasOwn(targets,key)?String(targets[key]):"";
+      report.textContent="写真由来の暫定目元特徴量3項目を入力した。実測との対応は未検証。確認してから逆推定してね。";
+    }catch(e){invalidate();report.textContent="写真特徴量JSONの形式が無効。";}
+    finally{photoInput.value="";}
+  });
   document.getElementById("fit-current").addEventListener("click",()=>{
     invalidate();const values=FaceMeasurements.compute(FaceModel.geometry(model));for(const [key,input] of fields)input.value=String(values[key]);
   });
