@@ -8,7 +8,13 @@ Create an editable personal appearance model instead of relying on repeated AI p
 
 ## Status
 
-Planning / pre-MVP. No working editor is published yet.
+Early schematic prototype: M1 face editor and the first M2 hairstyle increment are merged. Node and Chromium smoke tests passed for both implementation PRs. Manual visual-quality review and makeup/A/B features remain pending.
+
+## Try locally
+
+Download the repository as ZIP, extract it, and open `app/index.html` in Chromium/Chrome/Edge. No dependencies or paid API are needed. Or run `python -m http.server 8000` at the repository root and open `http://127.0.0.1:8000/app/`.
+
+For a public demo, enable GitHub Pages with **GitHub Actions** as the source and manually run **Publish BeautyOpt demo** from the Actions tab (main branch). The workflow packages only the five explicitly allowed app files, not user data or the repository root. Deployment is not yet verified.
 
 ## First milestone
 
