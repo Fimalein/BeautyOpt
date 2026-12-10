@@ -1,0 +1,7 @@
+"use strict";
+const test=require("node:test"),a=require("node:assert/strict"),f=require("../app/fashion-diffusion.js");
+test("Bass cumulative adoption monotone and bounded",()=>{const r=f.simulate({model:"bass",p:.02,q:.4});a.ok(r.rows.every((x,i)=>x.share>=0&&x.share<=1&&(!i||x.share>=r.rows[i-1].share)));});
+test("reversible model may rise then fall",()=>{const r=f.simulate({model:"reversible",p:.02,q:.5,abandon:.12,noveltyDecay:.05});a.ok(r.peakMonth>0&&r.peakMonth<60);a.ok(r.finalShare<r.peakShare);a.ok(r.rows.every(x=>x.share>=0&&x.share<=1));});
+test("flow bounds demonstrate observational equivalence",()=>{const r=f.flowBounds(.3,.4);for(const e of [r.minTurnover,r.maxTurnover]){a.ok(Math.abs(.3+e.adoptionFlow-e.abandonmentFlow-.4)<1e-12);a.ok(e.adoptionHazard>=0&&e.adoptionHazard<=1&&e.abandonmentHazard>=0&&e.abandonmentHazard<=1);}a.ok(r.maxTurnover.abandonmentFlow>r.minTurnover.abandonmentFlow);});
+test("all boundary flows reconstruct share",()=>{for(const x of [0,.2,.5,1])for(const y of [0,.3,.7,1])for(const e of Object.values(f.flowBounds(x,y)).slice(1)){a.ok(Math.abs(x+e.adoptionFlow-e.abandonmentFlow-y)<1e-12);a.ok(e.adoptionFlow>=-1e-12&&e.abandonmentFlow>=-1e-12&&e.adoptionFlow<=1-x+1e-12&&e.abandonmentFlow<=x+1e-12);}});
+test("reject invalid models and hazards",()=>{a.throws(()=>f.simulate({model:"bass",p:.2,q:.9}));a.throws(()=>f.simulate({model:"bass",p:.1,q:.2,abandon:.1}));a.throws(()=>f.flowBounds(.5,1.1));});
