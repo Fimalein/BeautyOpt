@@ -11,3 +11,5 @@ Validation: pure model functions were exercised in a JavaScript isolate before s
 ## Desktop-first editing
 
 Desktop is the primary authoring target. Sliders and integer fields are synchronized; invalid numeric edits restore the last valid value. The optional guide overlay uses schematic model coordinates, not measured anatomical landmarks, and is excluded from exported JSON. Larger displays use a two-column control panel and larger preview, with mobile fallback. Direct manipulation, reference-image overlays, and style comparison remain future work. These UI changes have not yet been verified in a real browser.
+
+A JavaScript mock-DOM check of the fetched source passed 6/6 checks: 17 controls, numeric-to-slider synchronization, rejection/restoration of invalid numeric input, slider-to-numeric synchronization, guide element count, and reset. This does not verify real browser events, accessibility, CSS or rendering.
