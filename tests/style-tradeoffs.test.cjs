@@ -1,0 +1,9 @@
+"use strict";
+const test=require("node:test"),a=require("node:assert/strict"),s=require("../app/style-tradeoffs.js"),h=require("../app/hair.js"),m=require("../app/makeup.js"),g=require("../app/kernel-preference.js");
+const fit={converged:true,observations:6,mean:[0,1,2,3,4,5,6,7,8]};
+const fixture={schemaVersion:1,metric:"sample_share",month:"2026-01",scope:"synthetic population",provenance:"synthetic fixture",mappingNote:"synthetic mapping",total:100,counts:s.grid.map((c,i)=>({id:c.id,count:80-10*i}))};
+test("nine unique normalized candidates and identity-independent style patches",()=>{a.equal(s.grid.length,9);a.equal(new Set(s.grid.map(x=>x.id)).size,9);const x=s.styles(s.grid[8].id,h.defaults(),m.defaults(),h,m);a.equal(x.hair.parameters.bangDensity,75);a.equal(x.makeup.parameters.linerWidth,60);a.equal(x.makeup.parameters.lipGloss,m.defaults().parameters.lipGloss);a.ok(x.hair.enabled&&x.makeup.enabled);});
+test("missing trend stays null; no fabricated frontier",()=>{const x=s.evaluate(fit,null);a.equal(x.frontier,null);a.ok(x.rows.every(x=>x.trend===null));});
+test("tradeoffs preserve all opposed candidates, dominance removes inferior ones",()=>{a.equal(s.evaluate(fit,fixture).frontier.length,9);const equal={...fixture,counts:fixture.counts.map(x=>({...x,count:20}))};a.deepEqual(s.evaluate(fit,equal).frontier,[s.grid[8].id]);});
+test("reject incomparable or incomplete trend evidence and weak fit",()=>{a.throws(()=>s.evidence({...fixture,metric:"relative_index"}));a.throws(()=>s.evidence({...fixture,counts:fixture.counts.slice(1)}));a.throws(()=>s.evidence({...fixture,counts:fixture.counts.map(x=>({...x,count:101}))}));a.throws(()=>s.evaluate({...fit,observations:5},null));});
+test("actual GP fit connects to candidate evaluator",()=>{const records=Array.from({length:6},(_,i)=>({a:i,b:i+1,choice:"B"}));const f=g.fit(s.grid.map(x=>x.vector),records);a.ok(f.converged);a.equal(s.evaluate(f,null).rows.length,9);});
