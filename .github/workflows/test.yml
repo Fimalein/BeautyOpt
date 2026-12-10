@@ -2,7 +2,7 @@ name: Model tests
 on:
   pull_request:
   push:
-    branches: [main, feat/m1-face-editor, feat/m2-hair-editor, feat/m2-makeup-comparison, feat/m3-model-measurements, feat/m3-inverse-fit, feat/m3-photo-calibration, feat/m3-expanded-photo-proxies, feat/m4-beauty-knowledge, feat/m5-pairwise-preference]
+    branches: [main, feat/m1-face-editor, feat/m2-hair-editor, feat/m2-makeup-comparison, feat/m3-model-measurements, feat/m3-inverse-fit, feat/m3-photo-calibration, feat/m3-expanded-photo-proxies, feat/m4-beauty-knowledge, feat/m5-pairwise-preference, feat/m5-adaptive-preference]
 permissions:
   contents: read
 jobs:
