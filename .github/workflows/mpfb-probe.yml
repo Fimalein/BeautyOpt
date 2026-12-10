@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          base=https://download.blender.org/release/Blender4.2
+          base=https://mirror.blender.org/release/Blender4.2
           file=blender-4.2.22-linux-x64.tar.xz
           curl --fail --location --retry 2 --proto '=https' "$base/$file" -o "$file"
           curl --fail --location --retry 2 --proto '=https' "$base/blender-4.2.22.sha256" -o checksums.txt
