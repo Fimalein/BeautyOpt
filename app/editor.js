@@ -148,4 +148,38 @@ function setupMeasurements(){
   }
 }
 setupMeasurements();
+function setupInverseFit(){
+  const body=document.getElementById("fit-targets"), report=document.getElementById("fit-report"), rows=document.getElementById("fit-residuals"), apply=document.getElementById("fit-apply");
+  const fields=new Map();let proposal=null;
+  function invalidate(){proposal=null;apply.disabled=true;rows.replaceChildren();report.textContent="";}
+  for(const [key,label,description,unit] of FaceMeasurements.definitions){
+    const row=document.createElement("tr"),cell=document.createElement("th"), value=document.createElement("td"), name=document.createElement("label"),input=document.createElement("input");
+    cell.scope="row";name.textContent=label+(unit==="percent"?" (%)":unit==="deg"?" (°)":"");name.title=description;name.htmlFor="fit-"+key;cell.append(name);
+    Object.assign(input,{id:"fit-"+key,type:"number",step:"any",min:-1000,max:1000,placeholder:"未指定"});
+    input.addEventListener("input",invalidate);value.append(input);row.append(cell,value);body.append(row);fields.set(key,input);
+  }
+  document.getElementById("fit-current").addEventListener("click",()=>{
+    invalidate();const values=FaceMeasurements.compute(FaceModel.geometry(model));for(const [key,input] of fields)input.value=String(values[key]);
+  });
+  document.getElementById("fit-clear").addEventListener("click",()=>{invalidate();for(const input of fields.values())input.value="";});
+  document.getElementById("fit-run").addEventListener("click",()=>{
+    invalidate();
+    try{
+      const targets={};for(const [key,input] of fields){if(input.validity.badInput)throw Error("bad input");if(input.value!==""){if(!input.validity.valid)throw Error("invalid");targets[key]=input.valueAsNumber;}}
+      const snapshot=JSON.stringify(FaceModel.validate(model)), result=InverseFit.fit(model,targets);
+      proposal={snapshot,result};apply.disabled=false;
+      report.textContent="正規化残差平方和: "+result.initialResidual.toPrecision(4)+" → "+result.residual.toPrecision(4)+" / 感度のある変数 "+result.active.length+" / 局所ランク "+result.rank+" / 局所零空間次元 "+result.localNullity+" / 固定 "+result.frozen.length+" / 境界到達 "+result.atBounds.length+(result.limited?" / 反復上限到達":"")+"。一意性・大域最適性は保証しない。";
+      for(const item of result.residuals){
+        const label=FaceMeasurements.definitions.find(d=>d[0]===item.key)[1],row=document.createElement("tr");
+        for(const text of [label,item.target.toFixed(3),item.actual.toFixed(3),item.difference.toFixed(3)]){const cell=document.createElement("td");cell.textContent=text;row.append(cell);}rows.append(row);
+      }
+    }catch(e){invalidate();report.textContent="有効な目標値を1項目以上入力してね。";}
+  });
+  apply.addEventListener("click",()=>{
+    if(!proposal)return;
+    if(JSON.stringify(FaceModel.validate(model))!==proposal.snapshot){invalidate();report.textContent="顔モデルが変更されたため、再計算してね。";return;}
+    model=FaceModel.validate(proposal.result.model);proposal=null;apply.disabled=true;refresh();report.textContent+=" 適用済み。";
+  });
+}
+setupInverseFit();
 refresh();
