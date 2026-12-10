@@ -1,13 +1,19 @@
 "use strict";
-let model=FaceModel.defaults(), hair=HairStyle.defaults();
+let model=FaceModel.defaults(), hair=HairStyle.defaults(), makeup=MakeupStyle.defaults(), comparison=null;
 hair.enabled=false; // Preserve the M1 baseline; opt in to styling.
 const face=document.getElementById("face"), controls=document.getElementById("controls"), status=document.getElementById("status"), guides=document.getElementById("guides");
 const widgets=new Map(), paletteWidgets=new Map(), hairWidgets=new Map();
 const groups=[["輪郭",0,4],["目",4,9],["眉",9,12],["鼻・口",12,17],["目元の詳細",17,21],["眉・鼻・口の詳細",21,24]];
-function draw(){
-  const base=FaceModel.render(model), layers=HairStyle.render(FaceModel.geometry(model),hair);
+function composite(h,mu){
+  const base=FaceModel.render(model), g=FaceModel.geometry(model), layers=HairStyle.render(g,h);
   const start=base.indexOf('>')+1;
-  face.innerHTML=base.slice(0,start)+layers.back+base.slice(start,-6)+layers.front+'</svg>';
+  return base.slice(0,start)+layers.back+base.slice(start,-6)+MakeupStyle.render(g,mu)+layers.front+'</svg>';
+}
+function draw(){
+  face.innerHTML=composite(hair,makeup);
+  const compare=document.getElementById("compare-face");
+  document.getElementById("comparison").hidden=!comparison;
+  compare.innerHTML=comparison?composite(comparison.hair,comparison.makeup):"";
   if(!guides.checked)return;
   const g=FaceModel.geometry(model), ns="http://www.w3.org/2000/svg";
   const layer=document.createElementNS(ns,"g");layer.setAttribute("class","guide-layer");layer.setAttribute("aria-hidden","true");
@@ -22,6 +28,7 @@ function refresh(){
   for(const [key,{input,number}] of widgets){input.value=String(model.identity[key]);number.value=String(model.identity[key]);}
   for(const [key,input] of paletteWidgets)input.value=model.palette[key];
   refreshHair();
+  refreshMakeup();
 }
 function setParameter(key,value){
   const next={...model,identity:{...model.identity,[key]:value}};
@@ -85,6 +92,34 @@ const hairLoad=document.createElement("input");Object.assign(hairLoad,{type:"fil
 hairLoad.addEventListener("change",async()=>{const file=hairLoad.files[0];if(!file)return;try{if(file.size>16384)throw Error("size");hair=HairStyle.validate(JSON.parse(await file.text()));refresh();status.textContent="髪型の読み込み完了。";}catch{status.textContent="髪型JSONが無効。";}finally{hairLoad.value="";}});
 const hairReset=document.createElement("button");hairReset.type="button";hairReset.textContent="髪型をリセット";hairReset.addEventListener("click",()=>{hair=HairStyle.defaults();hair.enabled=false;refresh();});
 hairField.append(hairSave,hairReset);controls.append(hairField);
+
+
+const makeupField=document.createElement("fieldset");makeupField.id="makeup-controls";
+const makeupLegend=document.createElement("legend");makeupLegend.textContent="メイク（独立レイヤー）";makeupField.append(makeupLegend);
+const makeupWidgets=new Map(),makeupColors=new Map();
+function makeupRow(name,input){const row=document.createElement("div");row.className="control";const label=document.createElement("label");label.htmlFor=input.id;label.textContent=name;row.append(label,input);makeupField.append(row);}
+const makeupEnabled=document.createElement("input");Object.assign(makeupEnabled,{type:"checkbox",id:"makeup-enabled"});makeupRow("メイクを表示",makeupEnabled);
+makeupEnabled.addEventListener("change",()=>{makeup=MakeupStyle.validate({...makeup,enabled:makeupEnabled.checked});draw();});
+for(const [key,name] of [["lip","リップ"],["blush","チーク"],["shadow","アイシャドウ"],["liner","アイライン・まつ毛"],["brow","眉"]]){
+ const input=document.createElement("input");Object.assign(input,{type:"color",id:"makeup-color-"+key});makeupRow(name+"の色",input);makeupColors.set(key,input);
+ input.addEventListener("input",()=>{makeup=MakeupStyle.validate({...makeup,colors:{...makeup.colors,[key]:input.value}});draw();});
+}
+for(const [key,name,min,max] of MakeupStyle.specs){
+ const input=document.createElement("input");Object.assign(input,{type:"range",id:"makeup-"+key,min,max,step:1});
+ const number=document.createElement("input");Object.assign(number,{type:"number",id:"makeup-"+key+"-number",min,max,step:1});number.setAttribute("aria-label",name+"（数値入力）");
+ const row=document.createElement("div");row.className="control";const label=document.createElement("label");label.htmlFor=input.id;label.textContent=name;
+ function set(v){makeup=MakeupStyle.validate({...makeup,parameters:{...makeup.parameters,[key]:v}});refreshMakeup();draw();}
+ input.addEventListener("input",()=>set(Number(input.value)));number.addEventListener("change",()=>{const v=number.valueAsNumber;if(Number.isInteger(v)&&v>=min&&v<=max)set(v);else{refreshMakeup();status.textContent=name+"：入力範囲外。";}});
+ row.append(label,number,input);makeupField.append(row);makeupWidgets.set(key,{input,number});
+}
+function refreshMakeup(){makeupEnabled.checked=makeup.enabled;for(const [key,input] of makeupColors)input.value=makeup.colors[key];for(const [key,{input,number}] of makeupWidgets){input.value=String(makeup.parameters[key]);number.value=String(makeup.parameters[key]);}}
+const makeupSave=document.createElement("button");makeupSave.type="button";makeupSave.id="makeup-save";makeupSave.textContent="メイクJSONを保存";makeupSave.addEventListener("click",()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(MakeupStyle.validate(makeup),null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="beautyopt-makeup.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+const makeupLoad=document.createElement("input");Object.assign(makeupLoad,{type:"file",id:"makeup-import",accept:".json,application/json"});makeupRow("メイクJSONを読み込む",makeupLoad);
+makeupLoad.addEventListener("change",async()=>{const file=makeupLoad.files[0];if(!file)return;try{if(file.size>16384)throw Error("size");makeup=MakeupStyle.validate(JSON.parse(await file.text()));refresh();status.textContent="メイクの読み込み完了。";}catch{status.textContent="メイクJSONが無効。";}finally{makeupLoad.value="";}});
+const makeupReset=document.createElement("button");makeupReset.type="button";makeupReset.textContent="メイクをリセット";makeupReset.addEventListener("click",()=>{makeup=MakeupStyle.defaults();refresh();});
+makeupField.append(makeupSave,makeupReset);controls.append(makeupField);
+document.getElementById("compare-pin").addEventListener("click",()=>{comparison={hair:HairStyle.validate(hair),makeup:MakeupStyle.validate(makeup)};draw();});
+document.getElementById("compare-clear").addEventListener("click",()=>{comparison=null;draw();});
 
 guides.addEventListener("change",draw);
 document.getElementById("reset").addEventListener("click",()=>{model=FaceModel.defaults();refresh();status.textContent="初期値に戻した。";});
