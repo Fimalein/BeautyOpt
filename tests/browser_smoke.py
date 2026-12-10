@@ -159,6 +159,12 @@ class BrowserSmoke(unittest.TestCase):
             expect(page.locator("#trend-result")).to_contain_text("seasonal12")
             page.locator("#trend-clear").click()
             expect(page.locator("#trend-result")).to_be_empty()
+            page.locator("#taxonomy-summary").click()
+            expect(page.locator("#taxonomy-axes p")).to_have_count(18)
+            expect(page.locator("#taxonomy-sources p")).to_have_count(10)
+            page.locator("#taxonomy-region").select_option("KR")
+            expect(page.locator("#taxonomy-sources p")).to_have_count(4)
+            expect(page.locator("#taxonomy-sources")).to_contain_text("NAVER DataLab")
             self.assertEqual(errors, [])
             self.assertEqual(external, [])
         finally:
