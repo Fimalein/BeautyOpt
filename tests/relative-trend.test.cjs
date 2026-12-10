@@ -1,0 +1,10 @@
+"use strict";
+const test=require("node:test"),a=require("node:assert/strict"),r=require("../app/relative-trend.js");
+const fixture=ys=>({schemaVersion:1,metric:"relative_index",provider:"synthetic",region:"synthetic",query:"synthetic",scope:"single synthetic window",provenance:"generated",observations:ys.map((value,i)=>({month:String(2023+Math.floor(i/12))+"-"+String(i%12+1).padStart(2,"0"),value}))});
+const season=Array.from({length:48},(_,i)=>50+10*Math.sin(i*Math.PI/6));
+test("repeating annual season yields zero momentum and no alerts",()=>{const x=r.analyze(fixture(season));a.ok(Math.abs(x.momentum)<1e-9);a.equal(x.status,"no_confirmed_shift");});
+test("one-time spike and persistent shift separated",()=>{const shock=season.map((x,i)=>x+(i===47?30:0)),shift=season.map((x,i)=>x+(i>=45?30:0));a.equal(r.analyze(fixture(shock)).status,"latest_anomaly");a.equal(r.analyze(fixture(shift)).status,"persistent_up_candidate");});
+test("zeros and null never used as known positive observations",()=>{const y=[...season];y[47]=0;y[46]=null;const x=r.analyze(fixture(y));a.equal(x.momentum,null);a.equal(x.zero,1);a.equal(x.missing,1);a.equal(x.signals.at(-1).score,null);});
+test("no future values used for earlier anomaly scores",()=>{const x=r.analyze(fixture(season.slice(0,40))),y=r.analyze(fixture(season));a.deepEqual(x.signals,y.signals.slice(0,40));});
+test("strict validation rejects count series, unknown provider and gaps",()=>{a.throws(()=>r.validate({...fixture(season),metric:"sample_share"}));a.throws(()=>r.validate({...fixture(season),provider:"other"}));const x=fixture(season);x.observations.splice(3,1);a.throws(()=>r.validate(x));});
+test("short history has no fabricated momentum or score",()=>{const x=r.analyze(fixture(season.slice(0,6)));a.equal(x.momentum,null);a.equal(x.signals.at(-1).score,null);});

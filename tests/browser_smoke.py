@@ -165,6 +165,12 @@ class BrowserSmoke(unittest.TestCase):
             page.locator("#taxonomy-region").select_option("KR")
             expect(page.locator("#taxonomy-sources p")).to_have_count(4)
             expect(page.locator("#taxonomy-sources")).to_contain_text("NAVER DataLab")
+            page.locator("#relative-summary").click()
+            page.locator("#relative-demo").click()
+            expect(page.locator("#relative-result")).to_contain_text("上方変化の継続候補")
+            expect(page.locator("#relative-result")).to_contain_text("30.0 指数ポイント")
+            page.locator("#relative-clear").click()
+            expect(page.locator("#relative-result")).to_be_empty()
             self.assertEqual(errors, [])
             self.assertEqual(external, [])
         finally:
