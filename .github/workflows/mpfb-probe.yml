@@ -1,0 +1,36 @@
+name: MPFB integration probe
+on:
+  pull_request:
+    paths:
+      - 'tests/mpfb_probe.py'
+      - '.github/workflows/mpfb-probe.yml'
+      - 'tools/blender_shape_bridge.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Obtain Blender 4.2.22 from official distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base=https://download.blender.org/release/Blender4.2
+          file=blender-4.2.22-linux-x64.tar.xz
+          curl --fail --location --retry 2 --proto '=https' "$base/$file" -o "$file"
+          curl --fail --location --retry 2 --proto '=https' "$base/blender-4.2.22.sha256" -o checksums.txt
+          grep -E " [ *]?$file$" checksums.txt > selected.sha256
+          sha256sum -c selected.sha256
+          tar -xf "$file"
+          echo "$RUNNER_TEMP/blender-4.2.22-linux-x64" >> "$GITHUB_PATH"
+      - name: Install MPFB from official extension repository (isolated runner)
+        run: |
+          blender --background --command extension install --sync --enable blender_org.mpfb
+      - name: Probe synthetic neutral human and paired nose targets
+        run: blender --background --disable-autoexec --python-exit-code 1 --python tests/mpfb_probe.py
