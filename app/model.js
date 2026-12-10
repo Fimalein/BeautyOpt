@@ -15,23 +15,28 @@ function buildModel(){
     ["browThickness","眉の太さ",1,6,3],["noseBridge","鼻筋の陰影",0,100,35],
     ["mouthCorner","口角の高さ",-5,5,0]
   ].map(Object.freeze));
-  function defaults(){return {schemaVersion:2,identity:Object.fromEntries(specs.map(([k,l,a,b,d])=>[k,d]))};}
+  const paletteDefaults=Object.freeze({skin:"#e5bfa9",iris:"#624b40",brow:"#56423e",lip:"#bd8983"});
+  function defaults(){return {schemaVersion:3,identity:Object.fromEntries(specs.map(([k,l,a,b,d])=>[k,d])),palette:{...paletteDefaults}};}
   function validate(m){
-    if(!m||typeof m!=="object"||Array.isArray(m)||m.schemaVersion!==2||Object.keys(m).length!==2||!m.identity||typeof m.identity!=="object"||Array.isArray(m.identity)) throw new TypeError("Invalid model schema");
+    if(!m||typeof m!=="object"||Array.isArray(m)||m.schemaVersion!==3||Object.keys(m).length!==3||!m.identity||typeof m.identity!=="object"||Array.isArray(m.identity)) throw new TypeError("Invalid model schema");
     if(Object.keys(m.identity).length!==specs.length)throw new TypeError("Invalid identity keys");
     for(const [k,l,min,max] of specs){
       const v=m.identity[k];
       if(!Object.hasOwn(m.identity,k)||!Number.isInteger(v)||v<min||v>max)throw new RangeError("Invalid parameter: "+k);
     }
-    return {schemaVersion:2,identity:Object.fromEntries(specs.map(([k])=>[k,m.identity[k]]))};
+    const palette=m.palette;
+    if(!palette||typeof palette!=="object"||Array.isArray(palette)||Object.keys(palette).length!==4)throw new TypeError("Invalid palette");
+    for(const k of Object.keys(paletteDefaults))if(!Object.hasOwn(palette,k)||typeof palette[k]!=="string"||!/^#[0-9a-f]{6}$/i.test(palette[k]))throw new TypeError("Invalid color: "+k);
+    return {schemaVersion:3,identity:Object.fromEntries(specs.map(([k])=>[k,m.identity[k]])),palette:Object.fromEntries(Object.keys(paletteDefaults).map(k=>[k,palette[k].toLowerCase()]))};
   }
   function importModel(m){
-    if(m && m.schemaVersion===1){
-      if(Object.keys(m).length!==2||!m.identity||typeof m.identity!=="object"||Array.isArray(m.identity)||Object.keys(m.identity).length!==17)throw new TypeError("Invalid legacy schema");
-      for(const [k,l,min,max] of specs.slice(0,17)){
+    if(m && (m.schemaVersion===1||m.schemaVersion===2)){
+      const count=m.schemaVersion===1?17:24;
+      if(Object.keys(m).length!==2||!m.identity||typeof m.identity!=="object"||Array.isArray(m.identity)||Object.keys(m.identity).length!==count)throw new TypeError("Invalid legacy schema");
+      for(const [k,l,min,max] of specs.slice(0,count)){
         if(!Object.hasOwn(m.identity,k)||!Number.isInteger(m.identity[k])||m.identity[k]<min||m.identity[k]>max)throw new RangeError("Invalid legacy parameter: "+k);
       }
-      return validate({schemaVersion:2,identity:{...defaults().identity,...m.identity}});
+      return validate({schemaVersion:3,identity:{...defaults().identity,...m.identity},palette:{...paletteDefaults}});
     }
     return validate(m);
   }
@@ -46,7 +51,7 @@ function buildModel(){
   }
   function render(model){
     const g=geometry(model),{cx,cy,w,j,top,bottom,nose:n,mouth:m}=g;
-    const skin="#e5bfa9",ink="#56423e";
+    const {skin,iris:irisColor,brow,lip}=validate(model).palette,ink="#56423e";
     const path=(d,attrs)=>'<path d="'+d+'" '+attrs+'/>';
     let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" role="img" aria-label="Schematic editable face model">';
     svg+=path(`M138 ${bottom-14} L135 280 Q110 286 83 307 H237 Q210 286 185 280 L182 ${bottom-14}Z`,`fill="${skin}" stroke="#ad8778"`);
@@ -61,22 +66,22 @@ function buildModel(){
       const iris=Math.min(e.height*.52,e.width*.34)*(0.6+0.4*e.iris);
       // The iris must remain within the schematic aperture even at the largest setting.
       const r=Math.min(iris,e.height*.56);
-      svg+=`<circle r="${r}" fill="#624b40"/><circle r="${r*.48}" fill="#252120"/><circle cx="${-r*.28}" cy="${-r*.30}" r="${r*.17}" fill="#fff" opacity=".85"/>`;
+      svg+=`<circle r="${r}" fill="${irisColor}"/><circle r="${r*.48}" fill="#252120"/><circle cx="${-r*.28}" cy="${-r*.30}" r="${r*.17}" fill="#fff" opacity=".85"/>`;
       if(e.crease>0)svg+=path(`M${-e.width*.82} ${-e.height*.38-e.crease*.45} Q0 ${-e.height*1.7-e.crease*1.5} ${e.width*.82} ${-e.height*.38-e.crease*.45}`,'fill="none" stroke="#977067" stroke-width=".85" opacity=".70" stroke-linecap="round"');
       if(e.lowerLid>0)svg+=path(`M${-e.width*.72} ${e.height*.4} Q0 ${e.height*1.2+e.lowerLid} ${e.width*.72} ${e.height*.4}`,'fill="none" stroke="#ad8275" stroke-width=".8" opacity=".45" stroke-linecap="round"');
       svg+="</g>";
-      svg+=path(`M${e.x-e.browWidth} ${e.browY+2} Q${e.x} ${e.browY-e.arch} ${e.x+e.browWidth} ${e.browY+1}`,`fill="none" stroke="${ink}" stroke-width="${e.browThickness}" stroke-linecap="round"`);
+      svg+=path(`M${e.x-e.browWidth} ${e.browY+2} Q${e.x} ${e.browY-e.arch} ${e.x+e.browWidth} ${e.browY+1}`,`fill="none" stroke="${brow}" stroke-width="${e.browThickness}" stroke-linecap="round"`);
     }
     for(const side of [-1,1]){
       svg+=path(`M${n.x+side*3} ${n.y-n.length*.86} Q${n.x+side*n.width*.35} ${n.y-n.length*.35} ${n.x+side*n.width*.77} ${n.y-3}`,`fill="none" stroke="#98766b" stroke-width="2.2" opacity="${n.bridge*.45}" stroke-linecap="round"`);
       svg+=path(`M${n.x+side*n.width*.95} ${n.y-1} Q${n.x+side*n.width*.9} ${n.y-4} ${n.x+side*n.width*.42} ${n.y+1}`,'fill="none" stroke="#a57d6f" stroke-width="1.3" stroke-linecap="round"');
     }
     svg+=path(`M${n.x-n.width*.42} ${n.y+1} Q${n.x} ${n.y+5} ${n.x+n.width*.42} ${n.y+1}`,'fill="none" stroke="#a57d6f" stroke-width="1.2"');
-    svg+=path(`M${m.x-m.width} ${m.y-m.corner} Q${m.x-m.width*.38} ${m.y-m.height*1.5} ${m.x} ${m.y-m.height*.65} Q${m.x+m.width*.38} ${m.y-m.height*1.5} ${m.x+m.width} ${m.y-m.corner} Q${m.x} ${m.y+m.height*1.75} ${m.x-m.width} ${m.y-m.corner}Z`,`fill="#bd8983" stroke="#93675f" stroke-width=".7"`);
+    svg+=path(`M${m.x-m.width} ${m.y-m.corner} Q${m.x-m.width*.38} ${m.y-m.height*1.5} ${m.x} ${m.y-m.height*.65} Q${m.x+m.width*.38} ${m.y-m.height*1.5} ${m.x+m.width} ${m.y-m.corner} Q${m.x} ${m.y+m.height*1.75} ${m.x-m.width} ${m.y-m.corner}Z`,`fill="${lip}" stroke="#93675f" stroke-width=".7"`);
     svg+=path(`M${m.x-m.width} ${m.y-m.corner} Q${m.x} ${m.y+1.8} ${m.x+m.width} ${m.y-m.corner}`,`fill="none" stroke="#93675f" stroke-width=".8"`);
     return svg+"</svg>";
   }
-  return Object.freeze({specs,defaults,validate,importModel,geometry,render});
+  return Object.freeze({specs,paletteDefaults,defaults,validate,importModel,geometry,render});
 }
 const FaceModel = buildModel();
 if(typeof module !== "undefined") module.exports=FaceModel;
