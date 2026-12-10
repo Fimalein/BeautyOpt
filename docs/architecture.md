@@ -14,6 +14,7 @@ A manually adjustable, reproducible appearance model for exploring makeup, hairs
 ## MVP
 Browser-only static app, SVG and JavaScript with no backend or paid API. Choose this provisional stack for ease of deployment on GitHub Pages, portability and privacy.
 - Adjustable face outline, jaw, eye spacing/size/tilt, brow geometry, nose and lips.
+- Synchronized numeric inputs and sliders, optional guide lines and model-derived feature points. Future desktop tools: reference image comparison (local only), direct manipulation, zoom and side-by-side style comparison.
 - Hair silhouette presets, makeup colors and opacity.
 - Explicit identity/style separation, reset, local JSON import/export, schema version and validation.
 - Side-by-side comparison using the same identity model.
@@ -23,7 +24,7 @@ Browser-only static app, SVG and JavaScript with no backend or paid API. Choose 
 - Same inputs yield same rendering; changing lipstick never changes facial geometry.
 - Parameters are bounded and validated; invalid imports are rejected.
 - Export/import round trip preserves settings.
-- Editor usable on mobile and desktop; keyboard-accessible controls.
+- Desktop-first precision editing, keyboard-accessible controls and responsive mobile fallback. Prioritize modeling quality over mobile-specific optimization.
 - No user data leaves the browser; no analytics or external calls.
 - Clearly label schematic renders as approximations, not photorealistic predictions.
 - Automated tests cover model validation, layer independence and export/import.
