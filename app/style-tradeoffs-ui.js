@@ -2,9 +2,9 @@
 (()=>{
  const get=id=>document.getElementById(id),note=get("multi-status"),panel=get("multi-pair"),out=get("multi-results"),load=get("multi-evidence"),eStatus=get("multi-evidence-status");
  const vectors=StyleTradeoffs.grid.map(c=>c.vector);let session=null,obs=null,pair=null,token=0;
- function render(index){
-  const c=StyleTradeoffs.grid[index],s=StyleTradeoffs.styles(c.id,session.hair,session.makeup,HairStyle,MakeupStyle),g=FaceModel.geometry(session.identity),base=FaceModel.render(session.identity),layers=HairStyle.render(g,s.hair),i=base.indexOf(">")+1;
-  return base.slice(0,i)+layers.back+base.slice(i,-6)+MakeupStyle.render(g,s.makeup)+layers.front+"</svg>";
+ function render(index,prefix){
+  const c=StyleTradeoffs.grid[index],s=StyleTradeoffs.styles(c.id,session.hair,session.makeup,HairStyle,MakeupStyle);
+  return BeautyRenderer.render(session.identity,s.hair,s.makeup,FaceModel,HairStyle,MakeupStyle,prefix);
  }
  function results(){
   out.replaceChildren();if(!session||session.records.length<12)return;
@@ -17,7 +17,7 @@
   if(r.trendScope)line("観測: "+r.trendScope.month+" / "+r.trendScope.scope+" / n="+r.trendScope.total+" / "+r.trendScope.provenance+" / 対応: "+r.trendScope.mappingNote);
   for(const row of r.rows){
    const article=document.createElement("article"),fig=document.createElement("div"),p=document.createElement("p");
-   fig.className="multi-thumb";fig.innerHTML=render(StyleTradeoffs.grid.findIndex(c=>c.id===row.id));
+   fig.className="multi-thumb";fig.innerHTML=render(StyleTradeoffs.grid.findIndex(c=>c.id===row.id),"bo-result-"+row.id);
    p.textContent=row.id+" 前髪 "+row.bangDensity+" / ライン "+row.linerWidth+" / 相対効用 "+row.preference.toFixed(3)+" / 標本内割合 "+(row.trend===null?"未評価":(row.trend*100).toFixed(1)+"%")+(r.frontier?.includes(row.id)?" / パレート候補":"");
    article.append(fig,p);out.append(article);
   }
@@ -31,7 +31,7 @@
    let {a,b}=next;
    const forward=session.records.filter(x=>x.a===a&&x.b===b).length,reverse=session.records.filter(x=>x.a===b&&x.b===a).length;
    if(forward>reverse||(forward===reverse&&session.records.length%2===1))[a,b]=[b,a];
-   pair={a,b};get("multi-a").innerHTML=render(a);get("multi-b").innerHTML=render(b);panel.hidden=false;
+   pair={a,b};get("multi-a").innerHTML=render(a,"bo-multi-a");get("multi-b").innerHTML=render(b,"bo-multi-b");panel.hidden=false;
    note.textContent="比較 "+(session.records.length+1)+" / 12";
   }catch(e){note.textContent="比較を続けられなかった: "+e.message;}
  }

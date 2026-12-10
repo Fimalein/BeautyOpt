@@ -4,17 +4,15 @@ hair.enabled=false; // Preserve the M1 baseline; opt in to styling.
 const face=document.getElementById("face"), controls=document.getElementById("controls"), status=document.getElementById("status"), guides=document.getElementById("guides");
 const widgets=new Map(), paletteWidgets=new Map(), hairWidgets=new Map();
 const groups=[["輪郭",0,4],["目",4,9],["眉",9,12],["鼻・口",12,17],["目元の詳細",17,21],["眉・鼻・口の詳細",21,24]];
-function composite(h,mu){
-  const base=FaceModel.render(model), g=FaceModel.geometry(model), layers=HairStyle.render(g,h);
-  const start=base.indexOf('>')+1;
-  return base.slice(0,start)+layers.back+base.slice(start,-6)+MakeupStyle.render(g,mu)+layers.front+'</svg>';
+function composite(h,mu,prefix="bo-editor"){
+  return BeautyRenderer.render(model,h,mu,FaceModel,HairStyle,MakeupStyle,prefix);
 }
 function draw(){
   updateMeasurements();
   face.innerHTML=composite(hair,makeup);
   const compare=document.getElementById("compare-face");
   document.getElementById("comparison").hidden=!comparison;
-  compare.innerHTML=comparison?composite(comparison.hair,comparison.makeup):"";
+  compare.innerHTML=comparison?composite(comparison.hair,comparison.makeup,"bo-editor-compare"):"";
   if(!guides.checked)return;
   const g=FaceModel.geometry(model), ns="http://www.w3.org/2000/svg";
   const layer=document.createElementNS(ns,"g");layer.setAttribute("class","guide-layer");layer.setAttribute("aria-hidden","true");

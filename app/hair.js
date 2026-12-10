@@ -24,15 +24,19 @@ function buildHairStyle(){
     if(!Object.hasOwn(presetValues,name))throw new RangeError("Unknown preset");
     return validate({schemaVersion:1,enabled:true,color,parameters:Object.fromEntries(specs.map(([k],i)=>[k,presetValues[name][i]]))});
   }
-  function render(g,style){
+  function render(g,style,prefix=null){
+    if(prefix!==null&&(typeof prefix!=="string"||!/^bo-[a-z0-9-]{1,48}$/.test(prefix)))throw Error("Invalid SVG prefix");
     const s=validate(style);if(!s.enabled)return {back:"",front:""};
     const p=s.parameters,{cx,cy,w,top,bottom}=g;
     const cap=Math.max(4,top-7-p.crown*.19),edge=w+5+p.sideVolume*.27;
     const end=Math.min(318,cy+35+p.length*1.35),ySide=cy-12,partX=cx+p.part*w*.006;
     const wave=p.wave*.15,step=p.layers*.16;
-    const path=(d,extra="")=>'<path d="'+d+'" fill="'+s.color+'" '+extra+'/>';
+    const fill=prefix?'url(#'+prefix+'-hair-tone)':s.color;
+    const path=(d,extra="")=>'<path d="'+d+'" fill="'+fill+'" '+extra+'/>';
+    const tone=(factor)=>"#"+[1,3,5].map(i=>Math.min(255,Math.round(parseInt(s.color.slice(i,i+2),16)*factor)).toString(16).padStart(2,"0")).join("");
+    const defs=prefix?'<defs><linearGradient id="'+prefix+'-hair-tone" x1="0" x2="1" y1="0.1" y2="0.7"><stop offset="0" stop-color="'+tone(.73)+'"/><stop offset=".27" stop-color="'+tone(1.22)+'"/><stop offset=".52" stop-color="'+s.color+'"/><stop offset=".78" stop-color="'+tone(1.17)+'"/><stop offset="1" stop-color="'+tone(.72)+'"/></linearGradient></defs>':"";
     // Back silhouette goes behind skin and neck; front locks are separate.
-    let back='<g data-hair-layer="back">'+path(`M${cx} ${cap} C${cx-edge*.86} ${cap-2} ${cx-edge} ${cy-67} ${cx-edge} ${ySide} Q${cx-edge-wave} ${(ySide+end)/2} ${cx-edge+step} ${end} Q${cx} ${Math.min(319,end+step*.25)} ${cx+edge-step} ${end} Q${cx+edge+wave} ${(ySide+end)/2} ${cx+edge} ${ySide} C${cx+edge} ${cy-67} ${cx+edge*.86} ${cap-2} ${cx} ${cap}Z`)+'</g>';
+    let back=defs+'<g data-hair-layer="back">'+path(`M${cx} ${cap} C${cx-edge*.86} ${cap-2} ${cx-edge} ${cy-67} ${cx-edge} ${ySide} Q${cx-edge-wave} ${(ySide+end)/2} ${cx-edge+step} ${end} Q${cx} ${Math.min(319,end+step*.25)} ${cx+edge-step} ${end} Q${cx+edge+wave} ${(ySide+end)/2} ${cx+edge} ${ySide} C${cx+edge} ${cy-67} ${cx+edge*.86} ${cap-2} ${cx} ${cap}Z`)+'</g>';
     const hairline=top+12,forehead=top+(cy-top)*.40;
     let front='<g data-hair-layer="front">';
     for(const side of [-1,1]){
