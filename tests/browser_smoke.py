@@ -171,6 +171,19 @@ class BrowserSmoke(unittest.TestCase):
             expect(page.locator("#relative-result")).to_contain_text("30.0 指数ポイント")
             page.locator("#relative-clear").click()
             expect(page.locator("#relative-result")).to_be_empty()
+            page.locator("#pilot-summary").click()
+            csv="Month,synthetic\n2025-01,20\n2025-02,30\n2025-03,<1\n2025-04,0\n2025-05,60\n2025-06,100\n"
+            page.locator("#pilot-file").set_input_files({"name":"synthetic.csv","mimeType":"text/csv","buffer":csv.encode()})
+            for key,val in {"region":"JP","query":"synthetic","column":"synthetic","start":"2025-01","end":"2025-06","exported":"2025-07-01","scope":"synthetic fixture","sourceUrl":"https://trends.google.com/trends/explore?geo=JP"}.items():
+                page.locator("#pilot-"+key).fill(val)
+            page.locator("#pilot-convert").click()
+            expect(page.locator("#pilot-result")).to_contain_text("変換成功: 6か月")
+            with page.expect_download() as dl:
+                page.locator("#pilot-save").click()
+            converted=json.loads(pathlib.Path(dl.value.path()).read_text())
+            self.assertEqual(converted["metric"],"relative_index")
+            self.assertIsNone(converted["observations"][2]["value"])
+            self.assertEqual(converted["observations"][3]["value"],0)
             self.assertEqual(errors, [])
             self.assertEqual(external, [])
         finally:
