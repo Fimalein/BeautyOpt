@@ -1,0 +1,24 @@
+name: Experimental Blender bridge
+on:
+  pull_request:
+    paths:
+      - 'tools/blender_shape_bridge.py'
+      - 'tests/blender*'
+      - '.github/workflows/blender.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  blender:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/blender_bridge_test.py
+      - run: sudo apt-get update && sudo apt-get install -y blender xvfb xauth
+      - run: xvfb-run -a blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python tests/blender_smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-3d-preview
+          path: synthetic-3d-preview/*.png
+          if-no-files-found: error
