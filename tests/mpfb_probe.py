@@ -39,6 +39,10 @@ data=obj.data.shape_keys
 basis=data.reference_key
 affected=[i for i,b in enumerate(basis.data) if any((data.key_blocks[n].data[i].co-b.co).length>1e-8 for n in keys.values())]
 assert affected, "No affected vertices"
+# Measure the original basemesh topology, not subdivided or masked output.
+# This object is a disposable synthetic fixture only.
+for modifier in list(obj.modifiers):
+    obj.modifiers.remove(modifier)
 profile={"schemaVersion":3,"identity":{k:s[2] for k,s in bridge.SPECS.items()},"palette":{}}
 mapping={"schemaVersion":1,"parameters":{"noseWidth":keys}}
 def coords():
