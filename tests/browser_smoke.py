@@ -153,6 +153,12 @@ class BrowserSmoke(unittest.TestCase):
             expect(page.locator("#pref-status")).to_contain_text("比較 2 / 6")
             expect(page.locator("#pref-a svg")).to_be_visible()
             page.locator("#pref-delete").click()
+            page.locator("#trend-summary").click()
+            page.locator("#trend-demo").click()
+            expect(page.locator("#trend-result")).to_contain_text("合成データ")
+            expect(page.locator("#trend-result")).to_contain_text("seasonal12")
+            page.locator("#trend-clear").click()
+            expect(page.locator("#trend-result")).to_be_empty()
             self.assertEqual(errors, [])
             self.assertEqual(external, [])
         finally:
