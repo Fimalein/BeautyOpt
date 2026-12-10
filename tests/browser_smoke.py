@@ -53,6 +53,11 @@ class BrowserSmoke(unittest.TestCase):
             expect(page.locator("#comparison")).to_be_hidden()
             page.locator(".fit-panel summary").click()
             expect(page.locator("#fit-targets input")).to_have_count(12)
+            photo_targets={"schemaVersion":1,"source":"mediapipe-eye-proxy-v1","targets":{"eyeGapRatio":1.0,"eyeAperture":0.3,"eyeTilt":5}}
+            page.locator("#fit-photo-import").set_input_files({"name":"synthetic-targets.json","mimeType":"application/json","buffer":json.dumps(photo_targets).encode()})
+            expect(page.locator("#fit-eyeTilt")).to_have_value("5")
+            expect(page.locator("#fit-faceAspect")).to_have_value("")
+            page.locator("#fit-clear").click()
             page.locator("#fit-eyeTilt").fill("9")
             page.locator("#fit-run").click()
             expect(page.locator("#fit-apply")).to_be_enabled()
