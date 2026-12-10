@@ -114,6 +114,12 @@ class BrowserSmoke(unittest.TestCase):
             page.locator("#import").set_input_files({"name":"synthetic.json","mimeType":"application/json","buffer":json.dumps(data).encode()})
             expect(number).to_have_value("112")
             expect(page.locator("#palette-skin")).to_have_value("#123456")
+            page.locator(".knowledge summary").click()
+            expect(page.locator("#knowledge-list article")).to_have_count(8)
+            page.locator("#knowledge-kind").select_option("empirical")
+            expect(page.locator("#knowledge-list article")).to_have_count(4)
+            page.locator("#knowledge-goal").select_option("eye_emphasis")
+            expect(page.locator("#knowledge-list article")).to_have_count(2)
             self.assertEqual(errors, [])
             self.assertEqual(external, [])
         finally:
