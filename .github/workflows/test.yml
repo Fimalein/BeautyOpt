@@ -2,7 +2,7 @@ name: Model tests
 on:
   pull_request:
   push:
-    branches: [main, feat/m1-face-editor]
+    branches: [main, feat/m1-face-editor, feat/m2-hair-editor]
 permissions:
   contents: read
 jobs:
@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/model.test.cjs
+      - run: node --test tests/*.test.cjs
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
