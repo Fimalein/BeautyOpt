@@ -24,7 +24,7 @@ jobs:
       - name: Stage only public application assets
         run: |
           mkdir -p _site
-          cp app/index.html app/model.js app/hair.js app/makeup.js app/measurements.js app/inverse-fit.js app/photo-targets.js app/editor.js app/reference.js app/knowledge.js app/knowledge-ui.js app/preference.js app/preference-ui.js app/trend.js app/trend-ui.js app/trend-taxonomy.js app/trend-taxonomy-ui.js app/relative-trend.js app/relative-trend-ui.js app/trend-import.js app/trend-import-ui.js _site/
+          cp app/index.html app/model.js app/hair.js app/makeup.js app/measurements.js app/inverse-fit.js app/photo-targets.js app/editor.js app/reference.js app/knowledge.js app/knowledge-ui.js app/preference.js app/preference-ui.js app/trend.js app/trend-ui.js app/trend-taxonomy.js app/trend-taxonomy-ui.js app/relative-trend.js app/relative-trend-ui.js app/trend-import.js app/trend-import-ui.js app/kernel-preference.js app/style-tradeoffs.js app/style-tradeoffs-ui.js _site/
           touch _site/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
