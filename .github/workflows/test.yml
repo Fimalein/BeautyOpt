@@ -2,7 +2,7 @@ name: Model tests
 on:
   pull_request:
   push:
-    branches: [main, feat/m1-face-editor, feat/m2-hair-editor, feat/m2-makeup-comparison, feat/m3-model-measurements, feat/m3-inverse-fit, feat/m3-photo-calibration, feat/m3-expanded-photo-proxies, feat/m4-beauty-knowledge, feat/m5-pairwise-preference, feat/m5-adaptive-preference, feat/m7-trend-engine, feat/m7-trend-taxonomy, feat/m7-relative-trends, feat/m7-trend-import-pilot, feat/m8-style-tradeoffs, feat/m9-render-quality]
+    branches: [main, feat/m1-face-editor, feat/m2-hair-editor, feat/m2-makeup-comparison, feat/m3-model-measurements, feat/m3-inverse-fit, feat/m3-photo-calibration, feat/m3-expanded-photo-proxies, feat/m4-beauty-knowledge, feat/m5-pairwise-preference, feat/m5-adaptive-preference, feat/m7-trend-engine, feat/m7-trend-taxonomy, feat/m7-relative-trends, feat/m7-trend-import-pilot, feat/m8-style-tradeoffs, feat/m9-render-quality, feat/m9-render-audit]
 permissions:
   contents: read
 jobs:
@@ -30,3 +30,11 @@ jobs:
       - run: python -m pip install playwright==1.56.0
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser_smoke.py
+      - run: python tests/render_audit_browser.py
+        env:
+          RENDER_AUDIT_OUT: ${{ runner.temp }}/render-audit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-render-audit
+          path: ${{ runner.temp }}/render-audit
+          retention-days: 14
