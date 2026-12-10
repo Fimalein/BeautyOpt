@@ -1,0 +1,91 @@
+"""Browser smoke test using only synthetic fixtures; never loads real user photos."""
+import base64
+import functools
+import json
+import pathlib
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+# Valid synthetic 1x1 PNG (not a face).
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=")
+
+class BrowserSmoke(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(SimpleHTTPRequestHandler, directory=str(ROOT)))
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}/app/"
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def test_editor(self):
+        page = self.browser.new_page(viewport={"width": 1440, "height": 900}, accept_downloads=True)
+        errors, external = [], []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.on("request", lambda req: external.append(req.url) if req.url.startswith(("http:", "https:")) and not req.url.startswith(self.url.rsplit("/app/", 1)[0] + "/") else None)
+        try:
+            page.goto(self.url)
+            expect(page.locator("#face svg")).to_be_visible()
+            expect(page.locator("#controls input[type=range]")).to_have_count(24)
+            baseline = page.locator("#face").inner_html()
+            number = page.locator("#faceWidth-number")
+            number.fill("112")
+            number.press("Tab")
+            expect(page.locator("#faceWidth")).to_have_value("112")
+            self.assertNotEqual(baseline, page.locator("#face").inner_html())
+            number.fill("999")
+            number.press("Tab")
+            expect(number).to_have_value("112")
+            page.locator("#guides").check()
+            expect(page.locator(".guide-layer")).to_have_count(1)
+            page.locator("#palette-skin").evaluate("(el) => {el.value='#123456';el.dispatchEvent(new Event('input',{bubbles:true}));}")
+            expect(page.locator('#face path[fill="#123456"]').first).to_be_visible()
+            page.locator(".photo-controls summary").click()
+            page.locator("#reference-file").set_input_files({"name":"synthetic.png","mimeType":"image/png","buffer":PNG})
+            expect(page.locator("#reference-image")).to_be_visible()
+            page.locator("#ref-opacity").evaluate("(el) => {el.value='25';el.dispatchEvent(new Event('input',{bubbles:true}));}")
+            expect(page.locator("#reference-image")).to_have_css("opacity","0.25")
+            with page.expect_download() as dl:
+                page.locator("#export").click()
+            data = json.loads(pathlib.Path(dl.value.path()).read_text())
+            self.assertEqual(data["schemaVersion"], 3)
+            self.assertEqual(data["identity"]["faceWidth"], 112)
+            self.assertEqual(data["palette"]["skin"], "#123456")
+            self.assertEqual(set(data), {"schemaVersion", "identity", "palette"})
+            page.locator("#ref-remove").click()
+            expect(page.locator("#reference-image")).to_be_hidden()
+            self.assertIsNone(page.locator("#reference-image").get_attribute("src"))
+            page.locator("#reset").click()
+            expect(number).to_have_value("100")
+            page.locator("#import").set_input_files({"name":"synthetic.json","mimeType":"application/json","buffer":json.dumps(data).encode()})
+            expect(number).to_have_value("112")
+            expect(page.locator("#palette-skin")).to_have_value("#123456")
+            self.assertEqual(errors, [])
+            self.assertEqual(external, [])
+        finally:
+            page.close()
+
+    def test_file_open_and_narrow_view(self):
+        page = self.browser.new_page(viewport={"width": 390, "height": 844})
+        try:
+            page.goto((ROOT / "app/index.html").as_uri())
+            expect(page.locator("#face svg")).to_be_visible()
+            expect(page.locator("#faceWidth-number")).to_have_value("100")
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 391)
+        finally:
+            page.close()
+
+if __name__ == "__main__":
+    unittest.main()
