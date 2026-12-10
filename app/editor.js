@@ -166,7 +166,7 @@ function setupInverseFit(){
       const targets=PhotoTargets.parse(JSON.parse(await file.text()));
       invalidate();
       for(const [key,input] of fields)input.value=Object.hasOwn(targets,key)?String(targets[key]):"";
-      report.textContent="写真由来の暫定目元特徴量3項目を入力した。実測との対応は未検証。確認してから逆推定してね。";
+      report.textContent="写真由来の暫定特徴量"+Object.keys(targets).length+"項目を入力した。実測との対応は未検証。確認してから逆推定してね。";
     }catch(e){invalidate();report.textContent="写真特徴量JSONの形式が無効。";}
     finally{photoInput.value="";}
   });
