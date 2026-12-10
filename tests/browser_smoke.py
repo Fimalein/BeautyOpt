@@ -120,6 +120,23 @@ class BrowserSmoke(unittest.TestCase):
             expect(page.locator("#knowledge-list article")).to_have_count(4)
             page.locator("#knowledge-goal").select_option("eye_emphasis")
             expect(page.locator("#knowledge-list article")).to_have_count(2)
+            page.locator(".preference summary").click()
+            page.locator("#pref-trial").select_option("H01")
+            page.locator("#pref-start").click()
+            expect(page.locator("#pref-a svg")).to_be_visible()
+            expect(page.locator("#pref-b svg")).to_be_visible()
+            for _ in range(6):
+                page.locator("#pref-choice-a").click()
+            expect(page.locator("#pref-pair")).to_be_hidden()
+            expect(page.locator("#pref-results")).to_contain_text("有効回答 6")
+            expect(page.locator("#pref-save")).to_be_enabled()
+            with page.expect_download() as dl:
+                page.locator("#pref-save").click()
+            pref=json.loads(pathlib.Path(dl.value.path()).read_text())
+            self.assertEqual(len(pref["records"]),6)
+            self.assertEqual(pref["trial"]["id"],"H01")
+            page.locator("#pref-delete").click()
+            expect(page.locator("#pref-save")).to_be_disabled()
             self.assertEqual(errors, [])
             self.assertEqual(external, [])
         finally:
