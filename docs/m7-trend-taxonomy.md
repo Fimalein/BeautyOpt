@@ -1,0 +1,17 @@
+# M7 trend taxonomy and observation sources (2026-12-10)
+
+18 provisional visible attribute axes with Japanese/Korean labels, categorical vocabulary and candidate control correspondences. Independent of identity and personal preference. A style is a conjunction of one or more attributes, not a mutually exclusive named category; missing means unknown, not absence. No thresholds mapping real images to categories or numeric controls are calibrated. "proxy" means an existing schematic control plausibly relates to the attribute; "partial" means only one component is represented; "unsupported" means no appropriate style control. In particular eyebrow identity geometry must not be altered to fit a trend. No automatic control conversion or recommendation.
+
+## Source registry
+See app/trend-taxonomy.js for ten metadata records. Google Trends and NAVER DataLab are normalized search indices, not absolute search counts or population adoption. @cosme and Glowpick rankings are not prevalence. Shiseido editorial forecasts are expert hypotheses. Hot Pepper Beauty Academy and Opensurvey publish survey summaries; check exact questions, dates, denominators, sampling and reuse terms before quantitative use. AI-Hub Korean hairstyle images have access restrictions; no acquisition attempted. ZOZO datasets have dataset-specific conditions. All ten sources are metadata-only, no automated download or ingestion permitted by this registry.
+
+## Planned observation contract
+Define source, extraction period, geography, population, sampling unit, inclusion rules, versioned attribute codebook, advertising/duplicate policy, eligible count, observed count and unknown count per attribute. Multi-label attributes must not be forced to sum to 100%. For style conjunction, a known mismatch is no, all required matches yes, and otherwise unknown. Report unknown share; prevalence among classified records is conditional and may be biased. When coding is manually performed, use independent annotators on a pilot and record agreement, disagreements, missingness and ambiguity before freezing the taxonomy. Images may be annotated only if rights and consent permit; no scraping or redistribution of third-party images. For cross-country comparisons, harmonize source channel, sampling frame, time window, label interpretation and demographic definition; translations are provisional, not validated equivalence.
+
+## Next data collection
+1. Review official terms of Google Trends and NAVER DataLab; build a separate relative-index contract with query group, region, window, granularity and normalization scope. Do not feed normalized index into sample-share engine.
+2. Review survey reports for actually matching questions with counts and permitted reuse. Editorial sources are suitable for qualitative discovery, not prevalence.
+3. Pilot small consented or licensed sample with two independent coders. Estimate observed/unknown counts and inter-rater agreement; no population claims from convenience sample.
+4. Only after provenance and rights approval, add quantitative source adapter and validation. No source is currently approved for ingestion. No real trend observations collected.
+
+Five test callbacks passed in isolated JS execution. Formal CI pending. Official source links and limitations are displayed in the UI; no external calls are made by the module. The source gate is a registry policy, not a security boundary; the existing generic TrendEngine JSON import still permits independently supplied series and relies on the user to verify provenance.
