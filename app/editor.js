@@ -1,7 +1,7 @@
 "use strict";
 let model=FaceModel.defaults();
 const face=document.getElementById("face"), controls=document.getElementById("controls"), status=document.getElementById("status"), guides=document.getElementById("guides");
-const widgets=new Map();
+const widgets=new Map(), paletteWidgets=new Map();
 const groups=[["輪郭",0,4],["目",4,9],["眉",9,12],["鼻・口",12,17],["目元の詳細",17,21],["眉・鼻・口の詳細",21,24]];
 function draw(){
   face.innerHTML=FaceModel.render(model);
@@ -17,6 +17,7 @@ function draw(){
 function refresh(){
   draw();
   for(const [key,{input,number}] of widgets){input.value=String(model.identity[key]);number.value=String(model.identity[key]);}
+  for(const [key,input] of paletteWidgets)input.value=model.palette[key];
 }
 function setParameter(key,value){
   const next={...model,identity:{...model.identity,[key]:value}};
@@ -43,6 +44,15 @@ for(const [title,from,to] of groups){
   }
   controls.append(field);
 }
+const paletteField=document.createElement("fieldset"),paletteLegend=document.createElement("legend");paletteLegend.textContent="基本色（メイク前）";paletteField.append(paletteLegend);
+for(const [key,name] of [["skin","肌"],["iris","虹彩"],["brow","眉"],["lip","唇"]]){
+  const row=document.createElement("div");row.className="palette-row";
+  const label=document.createElement("label");label.textContent=name;label.htmlFor="palette-"+key;
+  const input=document.createElement("input");Object.assign(input,{type:"color",id:"palette-"+key});
+  input.addEventListener("input",()=>{model=FaceModel.validate({...model,palette:{...model.palette,[key]:input.value}});draw();});
+  row.append(label,input);paletteField.append(row);paletteWidgets.set(key,input);
+}
+controls.append(paletteField);
 guides.addEventListener("change",draw);
 document.getElementById("reset").addEventListener("click",()=>{model=FaceModel.defaults();refresh();status.textContent="初期値に戻した。";});
 document.getElementById("export").addEventListener("click",()=>{
