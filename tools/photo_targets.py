@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 # MediaPipe Face Mesh topology; coordinates converted to pixels before rotation.
-INDICES = (10,152,33,133,159,145,362,263,386,374)
+INDICES = (10,152,33,133,159,145,362,263,386,374,234,454,98,327,61,291,0,17,13,14)
 EXPECTED_SHA256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
 
 def targets_from_landmarks(points, width, height):
@@ -41,8 +41,24 @@ def targets_from_landmarks(points, width, height):
     gap=norm(sub(p[362],p[133]))/((wl+wr)/2)
     if not .25<=gap<=2.5 or abs(tilt)>30:
         raise ValueError("Eye spacing or tilt outside provisional gate")
-    return {"schemaVersion":1,"source":"mediapipe-eye-proxy-v1",
-            "targets":{"eyeGapRatio":gap,"eyeAperture":(al+ar)/2,"eyeTilt":tilt}}
+    # Widths are roll-normalized horizontal spans, not 3D distances.
+    face_width=p[454][0]-p[234][0]
+    nose_width=p[327][0]-p[98][0]
+    mouth_width=p[291][0]-p[61][0]
+    lip_height=p[17][1]-p[0][1]
+    mouth_open=p[14][1]-p[13][1]
+    if face_width<80 or min(nose_width,mouth_width,lip_height)<=0:
+        raise ValueError("Degenerate face, nose or lip landmarks")
+    if not 0<=mouth_open/mouth_width<=.08:
+        raise ValueError("Mouth must be approximately closed")
+    targets={"eyeGapRatio":gap,"eyeAperture":(al+ar)/2,"eyeTilt":tilt,
+             "faceAspect":length/face_width,"noseWidth":100*nose_width/face_width,
+             "mouthWidth":100*mouth_width/face_width,"lipFullness":lip_height/mouth_width}
+    bounds={"faceAspect":(.7,2.4),"noseWidth":(5,40),"mouthWidth":(10,60),"lipFullness":(.03,.65)}
+    for key,(lo,hi) in bounds.items():
+        if not lo<=targets[key]<=hi:
+            raise ValueError("Outside provisional proxy gate: "+key)
+    return {"schemaVersion":2,"source":"mediapipe-frontal-proxy-v2","targets":targets}
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

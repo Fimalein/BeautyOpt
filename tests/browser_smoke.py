@@ -57,6 +57,10 @@ class BrowserSmoke(unittest.TestCase):
             page.locator("#fit-photo-import").set_input_files({"name":"synthetic-targets.json","mimeType":"application/json","buffer":json.dumps(photo_targets).encode()})
             expect(page.locator("#fit-eyeTilt")).to_have_value("5")
             expect(page.locator("#fit-faceAspect")).to_have_value("")
+            expanded={"schemaVersion":2,"source":"mediapipe-frontal-proxy-v2","targets":{**photo_targets["targets"],"faceAspect":1.4,"noseWidth":15,"mouthWidth":29,"lipFullness":.23}}
+            page.locator("#fit-photo-import").set_input_files({"name":"synthetic-v2.json","mimeType":"application/json","buffer":json.dumps(expanded).encode()})
+            expect(page.locator("#fit-faceAspect")).to_have_value("1.4")
+            expect(page.locator("#fit-noseWidth")).to_have_value("15")
             page.locator("#fit-clear").click()
             page.locator("#fit-eyeTilt").fill("9")
             page.locator("#fit-run").click()
