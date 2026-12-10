@@ -10,6 +10,7 @@ function composite(h,mu){
   return base.slice(0,start)+layers.back+base.slice(start,-6)+MakeupStyle.render(g,mu)+layers.front+'</svg>';
 }
 function draw(){
+  updateMeasurements();
   face.innerHTML=composite(hair,makeup);
   const compare=document.getElementById("compare-face");
   document.getElementById("comparison").hidden=!comparison;
@@ -132,4 +133,19 @@ document.getElementById("import").addEventListener("change",async(event)=>{
   try{if(file.size>32768)throw Error("ファイルが大きすぎる");const next=FaceModel.importModel(JSON.parse(await file.text()));model=next;refresh();status.textContent="読み込み完了。";}
   catch(e){status.textContent="読み込み失敗：無効なモデル形式。";}finally{event.target.value="";}
 });
+function updateMeasurements(){
+  const values=FaceMeasurements.compute(FaceModel.geometry(model));
+  for(const [key,label,description,unit] of FaceMeasurements.definitions){
+    const out=document.getElementById("measure-"+key);
+    if(out)out.textContent=values[key].toFixed(unit==="ratio"?3:1)+(unit==="percent"?"%":unit==="deg"?"°":"");
+  }
+}
+function setupMeasurements(){
+  const body=document.getElementById("measurement-values");
+  for(const [key,label,description] of FaceMeasurements.definitions){
+    const row=document.createElement("tr"), name=document.createElement("th"), cell=document.createElement("td"), out=document.createElement("output");
+    name.scope="row";name.textContent=label;name.title=description;out.id="measure-"+key;cell.append(out);row.append(name,cell);body.append(row);
+  }
+}
+setupMeasurements();
 refresh();
