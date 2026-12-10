@@ -187,12 +187,24 @@ class BrowserSmoke(unittest.TestCase):
             page.locator("#multi-summary").click()
             page.locator("#multi-start").click()
             expect(page.locator("#multi-a svg")).to_be_visible()
+            expect(page.locator("#multi-a svg #bo-multi-a-hair-tone")).to_have_count(1)
+            expect(page.locator("#multi-b svg #bo-multi-b-face-clip")).to_have_count(1)
+            self.assertTrue(page.evaluate("""() => {
+                const nodes = Array.from(document.querySelectorAll('svg defs [id]'));
+                return new Set(nodes.map(n => n.id)).size === nodes.length;
+            }"""))
+            self.assertNotEqual(page.locator("#multi-a svg").screenshot(), page.locator("#multi-b svg").screenshot())
             for _ in range(12):
                 page.locator("#multi-choice-a").click()
             expect(page.locator("#multi-pair")).to_be_hidden()
             expect(page.locator("#multi-results")).to_contain_text("有効回答 12")
             expect(page.locator("#multi-results")).to_contain_text("流行データ未評価")
             expect(page.locator("#multi-results article")).to_have_count(9)
+            expect(page.locator("#multi-results svg radialGradient")).to_have_count(9)
+            self.assertTrue(page.evaluate("""() => {
+                const nodes = Array.from(document.querySelectorAll('svg defs [id]'));
+                return new Set(nodes.map(n => n.id)).size === nodes.length;
+            }"""))
             obs={"schemaVersion":1,"metric":"sample_share","month":"2026-01","scope":"synthetic fixture","provenance":"synthetic fixture","mappingNote":"synthetic mapping","total":100,"counts":[{"id":f"b{b}-l{l}","count":20} for b in [0,35,75] for l in [15,35,60]]}
             page.locator("#multi-evidence").set_input_files({"name":"synthetic-evidence.json","mimeType":"application/json","buffer":json.dumps(obs).encode()})
             expect(page.locator("#multi-results")).to_contain_text("パレート候補")
