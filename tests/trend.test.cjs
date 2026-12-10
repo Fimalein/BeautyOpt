@@ -1,0 +1,9 @@
+"use strict";
+const test=require("node:test"),a=require("node:assert/strict"),t=require("../app/trend.js");
+const series=vs=>({schemaVersion:1,style:"synthetic-style",region:"synthetic",population:"synthetic",channel:"content",metric:"sample_share",provenance:"synthetic fixture",observations:vs.map((v,i)=>({month:String(2023+Math.floor(i/12))+"-"+String(i%12+1).padStart(2,"0"),count:Math.round(v*1000),total:1000}))});
+test("stable, rising, falling classifications",()=>{a.equal(t.analyze(series(Array(18).fill(.3))).phase,"stable_high");a.equal(t.analyze(series(Array.from({length:18},(_,i)=>.1+i*.02))).phase,"rising");a.equal(t.analyze(series(Array.from({length:18},(_,i)=>.7-i*.02))).phase,"falling");});
+test("seasonal baseline and equal rolling origins",()=>{const r=t.analyze(series(Array.from({length:36},(_,i)=>.25+.1*Math.sin(i*Math.PI/6))));a.equal(r.selected,"seasonal12");a.equal(r.validation.find(x=>x.method==="seasonal12").mae,0);a.ok(r.validation.every(x=>x.n===24));});
+test("short history reports missing validation rather than fabricated fit",()=>{const r=t.analyze(series(Array(6).fill(.1)));a.equal(r.selected,"last");a.ok(r.validation.every(x=>x.mae===null&&x.n===0));});
+test("strict series validation rejects gaps and invalid denominator",()=>{const x=series(Array(6).fill(.2));x.observations[2].total=0;a.throws(()=>t.validate(x));const y=series(Array(6).fill(.2));y.observations[2].month="2023-04";a.throws(()=>t.validate(y));});
+test("Wilson interval bounds and nonmutation",()=>{const x=series(Array(6).fill(0));const before=JSON.stringify(x),r=t.analyze(x);a.equal(r.latestWilson[0],0);a.ok(r.latestWilson[1]>0);a.equal(JSON.stringify(x),before);});
+test("forecasts bounded and seasonal unavailable",()=>{a.equal(t.forecast([.1,.1,.2,.3,.9,1],"linear6"),1);a.equal(t.forecast(Array(6).fill(.1),"seasonal12"),null);});
