@@ -184,6 +184,22 @@ class BrowserSmoke(unittest.TestCase):
             self.assertEqual(converted["metric"],"relative_index")
             self.assertIsNone(converted["observations"][2]["value"])
             self.assertEqual(converted["observations"][3]["value"],0)
+            page.locator("#multi-summary").click()
+            page.locator("#multi-start").click()
+            expect(page.locator("#multi-a svg")).to_be_visible()
+            for _ in range(12):
+                page.locator("#multi-choice-a").click()
+            expect(page.locator("#multi-pair")).to_be_hidden()
+            expect(page.locator("#multi-results")).to_contain_text("有効回答 12")
+            expect(page.locator("#multi-results")).to_contain_text("流行データ未評価")
+            expect(page.locator("#multi-results article")).to_have_count(9)
+            obs={"schemaVersion":1,"metric":"sample_share","month":"2026-01","scope":"synthetic fixture","provenance":"synthetic fixture","mappingNote":"synthetic mapping","total":100,"counts":[{"id":f"b{b}-l{l}","count":20} for b in [0,35,75] for l in [15,35,60]]}
+            page.locator("#multi-evidence").set_input_files({"name":"synthetic-evidence.json","mimeType":"application/json","buffer":json.dumps(obs).encode()})
+            expect(page.locator("#multi-results")).to_contain_text("パレート候補")
+            page.locator("#multi-evidence-clear").click()
+            expect(page.locator("#multi-results")).to_contain_text("流行データ未評価")
+            page.locator("#multi-reset").click()
+            expect(page.locator("#multi-results")).to_be_empty()
             self.assertEqual(errors, [])
             self.assertEqual(external, [])
         finally:
