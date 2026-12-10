@@ -1,0 +1,8 @@
+"use strict";
+const test=require("node:test"),a=require("node:assert/strict"),t=require("../app/trend-taxonomy.js"),h=require("../app/hair.js"),m=require("../app/makeup.js");
+const s=attributes=>({schemaVersion:1,attributes});
+test("all axis and source ids unique, labels and values present",()=>{for(const rows of [t.axes,t.sources])a.equal(new Set(rows.map(x=>x.id)).size,rows.length);a.ok(t.axes.every(x=>x.ja&&x.ko&&new Set(x.values).size===x.values.length));});
+test("style descriptor supports multiple axes, rejects unknown attributes",()=>{a.deepEqual(t.validateStyle(s({"lip.gloss":"glossy","hair.bang_density":"light"})).attributes,{"hair.bang_density":"light","lip.gloss":"glossy"});a.throws(()=>t.validateStyle(s({"lip.gloss":"unknown"})));a.throws(()=>t.validateStyle(s({"identity.faceWidth":"wide"})));});
+test("partial observations do not count as absence",()=>{const style=s({"hair.bang_density":"light","lip.gloss":"glossy"});a.equal(t.matches(s({"hair.bang_density":"light"}),style),"unknown");a.equal(t.matches(s({"hair.bang_density":"none"}),style),"no");a.equal(t.matches(style,style),"yes");});
+test("mapped controls actually exist; unsupported attributes remain unsupported",()=>{for(const x of t.axes){if(x.mapping==="unsupported"){a.equal(x.control,null);continue;}const mod=x.layer==="hair"?h:m;const d=mod.defaults();a.ok(Object.hasOwn(d.parameters,x.control)||Object.hasOwn(d.colors||{},x.control)||Object.hasOwn(d,x.control),x.id);}});
+test("no source silently converted to sample share",()=>{for(const x of t.sources)a.equal(t.sourceGate(x.id,"sample_share").allowed,false);a.equal(t.sourceGate("KR01","relative_index").allowed,false);a.throws(()=>t.sourceGate("no","sample_share"));});
