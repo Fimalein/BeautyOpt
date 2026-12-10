@@ -1,0 +1,10 @@
+"use strict";
+const test=require("node:test"),a=require("node:assert/strict"),t=require("../app/trend-import.js"),r=require("../app/relative-trend.js");
+const meta={region:"JP",query:"架空A",column:"架空A: (日本)",start:"2025-01",end:"2025-06",exported:"2025-07-01",scope:"synthetic fixture, Web Search, all categories",sourceUrl:"https://trends.google.com/trends/explore?geo=JP"};
+const csv='Category: All categories\r\n\r\nMonth,"架空A: (日本)","架空B, variant"\r\n2025-01,10,20\r\n2025-02,<1,30\r\n2025-03,0,40\r\n2025-04,,50\r\n2025-05,80,60\r\n2025-06,100,70\r\n';
+const run=(s=csv,m=meta)=>t.convert(s,m,r.validate);
+test("quoted columns, BOM, CRLF and censored values",()=>{const x=run("\uFEFF"+csv);a.deepEqual(x.series.observations.map(o=>o.value),[10,null,0,null,80,100]);a.deepEqual(x.counts,{suppressed:1,missing:1,zero:1});a.ok(x.series.scope.includes("架空B, variant"));});
+test("Japanese monthly header supported",()=>{a.equal(run(csv.replace("Month,","月,")).series.observations.length,6);});
+test("weekly, missing months, invalid values and duplicate columns rejected",()=>{for(const s of [csv.replace("Month,","Week,"),csv.replace("2025-03,0,40\r\n",""),csv.replace("80,60","101,60"),csv.replace("架空B, variant","架空A: (日本)")])a.throws(()=>run(s));});
+test("explicit metadata, complete month and exact column required",()=>{for(const m of [{...meta,exported:"2025-06-30"},{...meta,exported:"2025-07-32"},{...meta,column:"架空A"},{...meta,sourceUrl:"https://example.com/trends/explore"},{...meta,end:"2025-07"}])a.throws(()=>run(csv,m));});
+test("alternative column remains same export scope and no renormalization",()=>{const x=run(csv,{...meta,column:"架空B, variant",query:"架空B"});a.equal(x.series.observations[5].value,70);a.equal(x.series.observations[0].value,20);});
