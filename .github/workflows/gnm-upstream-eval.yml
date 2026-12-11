@@ -203,7 +203,11 @@ jobs:
           import http.server
           import threading
           from playwright.sync_api import sync_playwright, expect
-          server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+          class LocalOnlyHandler(http.server.SimpleHTTPRequestHandler):
+              def end_headers(self):
+                  self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                  super().end_headers()
+          server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalOnlyHandler)
           threading.Thread(target=server.serve_forever, daemon=True).start()
           base = f"http://127.0.0.1:{server.server_port}"
           try:
@@ -223,6 +227,8 @@ jobs:
                       errors = []
                       page.on("pageerror", lambda e: errors.append(str(e)))
                       page.add_init_script("""
+                      window.cspBlocks = [];
+                      document.addEventListener('securitypolicyviolation', e => window.cspBlocks.push({directive:e.effectiveDirective,uri:e.blockedURI}));
                       window.cameraCalls = 0;
                       window.capturedTracks = [];
                       const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -244,10 +250,18 @@ jobs:
                       expect(page.locator("#pipStatus")).to_contain_text("no face", timeout=30000)
                       page.get_by_role("button", name="Fit identity", exact=True).click()
                       expect(page.locator("#verify")).to_contain_text("fit needs a detected face")
+                      if viewport["width"] == 1280:
+                          # Exercise a sustained session (periodic telemetry may
+                          # not be attempted in a short camera smoke test).
+                          page.wait_for_timeout(65000)
+                      assert page.evaluate("window.capturedTracks.some(t=>t.readyState==='live')")
                       page.get_by_role("button", name="Stop camera", exact=True).click()
                       expect(page.get_by_role("button", name="Start camera", exact=True)).to_be_visible()
                       assert page.evaluate("window.capturedTracks.every(t=>t.readyState==='ended')")
                       assert not errors, errors
+                      blocked=page.evaluate("window.cspBlocks")
+                      assert all(e["directive"]=="connect-src" and e["uri"] in ("https://odml.pa.googleapis.com", "https://odml.pa.googleapis.com/v1/log") for e in blocked),blocked
+                      print("GNM_CSP_BLOCKED "+str(blocked))
                       assert not unexpected, unexpected
                       print("GNM_BROWSER_SMOKE", viewport, "local model, fake camera, no-face gate and stop passed")
                       context.close()
@@ -339,7 +353,11 @@ jobs:
           python - <<'PY'
           import http.server, threading, json
           from playwright.sync_api import sync_playwright
-          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),http.server.SimpleHTTPRequestHandler)
+          class LocalOnlyHandler(http.server.SimpleHTTPRequestHandler):
+              def end_headers(self):
+                  self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                  super().end_headers()
+          server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalOnlyHandler)
           threading.Thread(target=server.serve_forever,daemon=True).start()
           base=f"http://127.0.0.1:{server.server_port}"
           try:
@@ -354,10 +372,19 @@ jobs:
                           external.append(route.request.url);route.abort()
                   context.route("**/*",guard)
                   page=context.new_page()
+                  page.add_init_script("""
+                  window.cspBlocks = [];
+                  document.addEventListener('securitypolicyviolation', e => window.cspBlocks.push({directive:e.effectiveDirective,uri:e.blockedURI}));
+                  """)
                   page.goto(base+"/beautyopt-probe.html")
                   page.wait_for_function("!!window.probe",timeout=60000)
                   report=page.evaluate("window.probe")
                   assert "error" not in report,report
+                  # Let asynchronous CSP violation events reach the listener.
+                  page.wait_for_timeout(1000)
+                  blocked=page.evaluate("window.cspBlocks")
+                  assert all(e["directive"]=="connect-src" and e["uri"] in ("https://odml.pa.googleapis.com", "https://odml.pa.googleapis.com/v1/log") for e in blocked),blocked
+                  print("GNM_RENDER_CSP_BLOCKED "+json.dumps(blocked))
                   assert not external,external
                   assert len(report["results"])==3,report
                   for row in report["results"]:
