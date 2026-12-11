@@ -1,0 +1,81 @@
+name: Synthetic MediaPipe inference
+on:
+  pull_request:
+    paths:
+      - 'tests/synthetic_landmarker_probe.py'
+      - 'tests/mpfb_camera_audit.py'
+      - 'tests/mpfb_interaction_probe.py'
+      - 'tools/photo_targets.py'
+      - 'tools/blender_shape_bridge.py'
+      - '.github/workflows/synthetic-landmarker.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Obtain Blender 4.2.22 from official distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base=https://mirror.blender.org/release/Blender4.2
+          file=blender-4.2.22-linux-x64.tar.xz
+          curl --fail --location --retry 2 --proto '=https' "$base/$file" -o "$file"
+          curl --fail --location --retry 2 --proto '=https' "$base/blender-4.2.22.sha256" -o checksums.txt
+          grep -E " [ *]?$file$" checksums.txt > selected.sha256
+          sha256sum -c selected.sha256
+          tar -xf "$file"
+          echo "$RUNNER_TEMP/blender-4.2.22-linux-x64" >> "$GITHUB_PATH"
+      - name: Install MPFB from official extension repository (isolated runner)
+        run: |
+          blender --background --online-mode --command extension install --sync --enable blender_org.mpfb
+      - name: Obtain pinned external correspondence metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/mpfb-camera"
+          mkdir -p "$tmp"
+          curl --fail --location --proto '=https' --retry 2 --connect-timeout 30 --max-time 120 \
+            https://raw.githubusercontent.com/VGCLUB/facefit-mpfb/fcf139a8ea901b45cfe5af1d3f8a5d235a000e4c/data/mp_to_mpfb.json \
+            -o "$tmp/corr.json"
+          test "$(git hash-object "$tmp/corr.json")" = 5db8c905ff9205bdb7bc80c0f5952741cdfa2b2c
+      - name: Render synthetic neutral and mixed shapes offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/mpfb-camera"
+          blender_bin="$(command -v blender)"
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin \
+            "$blender_bin" --background --offline-mode --disable-autoexec --python-exit-code 1 --python tests/mpfb_camera_audit.py -- \
+            --correspondences "$tmp/corr.json" --output "$tmp/renders"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Provision official model and CPU detector
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/mpfb-camera"
+          curl --fail --location --proto '=https' --retry 2 --connect-timeout 20 --max-time 120 https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task -o "$tmp/face_landmarker.task"
+          echo "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff  $tmp/face_landmarker.task" | sha256sum -c -
+          python -m venv "$tmp/venv"
+          "$tmp/venv/bin/python" -m pip install --only-binary=:all: mediapipe==0.10.21 numpy==1.26.4
+          "$tmp/venv/bin/python" -m pip check
+          "$tmp/venv/bin/python" -m pip freeze
+          mkdir -p "$tmp/detector-home"
+      - name: Run detector in isolated network namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/mpfb-camera"
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$tmp/detector-home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+            "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tests/synthetic_landmarker_probe.py" --renders "$tmp/renders" --model "$tmp/face_landmarker.task"
+      - name: Remove temporary images and model
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/mpfb-camera"
