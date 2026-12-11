@@ -69,6 +69,8 @@ jobs:
           echo "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff  $tmp/face_landmarker.task" | sha256sum -c -
           python -m venv "$tmp/venv"
           "$tmp/venv/bin/python" -m pip install --only-binary=:all: mediapipe==0.10.21 numpy==1.26.4 pillow==11.3.0
+          printf "%s\n" "trimesh==4.6.8 --hash=sha256:a7b1073c001ff0498e30db8ae4cec9182bd36dd68be19dc6afeda6c0ebd9e54d" > "$tmp/trimesh.txt"
+          "$tmp/venv/bin/python" -m pip install --only-binary=:all: --no-deps --require-hashes -r "$tmp/trimesh.txt"
           "$tmp/venv/bin/python" -m pip check
           "$tmp/venv/bin/python" -m pip freeze
           mkdir -p "$tmp/detector-home"
@@ -102,6 +104,15 @@ jobs:
           sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$tmp/detector-home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
             "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tools/local_photo_surface.py" --image "$tmp/renders/neutral_0.png" --model "$tmp/face_landmarker.task" --blender "$blender_bin" --output private/ci-local-photo.glb
           node -e 'const fs=require("fs"); const b=fs.readFileSync("private/ci-local-photo.glb"); require("./app/glb-local.js").validate(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)); console.log("LOCAL_PHOTO_GLB: viewer input gate passed")'
+      - name: Exercise Blender-free CPU photo conversion
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/mpfb-camera"
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$tmp/detector-home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+            "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tools/local_photo_surface.py" --image "$tmp/renders/neutral_0.png" --model "$tmp/face_landmarker.task" --output private/ci-trimesh-photo.glb
+          node -e 'const fs=require("fs"); const b=fs.readFileSync("private/ci-trimesh-photo.glb"); require("./app/glb-local.js").validate(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)); console.log("TRIMESH_PHOTO_GLB: viewer input gate passed")'
+          "$tmp/venv/bin/python" -c 'import numpy as np,trimesh; ref=np.load("'"$tmp"'/surface.npz",allow_pickle=False); m=trimesh.load("private/ci-trimesh-photo.glb",force="mesh",process=False); assert m.vertices.shape==(468,3); assert np.allclose(m.vertices,ref["vertices"],atol=1e-7,rtol=0); assert np.array_equal(m.faces,ref["faces"]); print("TRIMESH_PHOTO_GLB: vertices and triangle indices preserved")'
       - name: Remove temporary images and model
         if: always()
-        run: rm -rf "$RUNNER_TEMP/mpfb-camera" private/ci-synthetic-face-surface.glb private/ci-local-photo.glb
+        run: rm -rf "$RUNNER_TEMP/mpfb-camera" private/ci-synthetic-face-surface.glb private/ci-local-photo.glb private/ci-trimesh-photo.glb
