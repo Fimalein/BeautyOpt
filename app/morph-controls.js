@@ -24,6 +24,19 @@ function apply(weights,control,value){
  if(control.indices.length===2){const [neg,pos]=control.indices;weights[neg]=Math.max(-value,0);weights[pos]=Math.max(value,0);}
  else weights[control.indices[0]]=value;
 }
-const api={controls,apply};
+// Same six-key JSON contract as tools/mpfb_starter.py. No filenames or mesh data.
+function validateProfile(profile){
+ const names=Object.keys(labels);
+ if(!profile||typeof profile!=="object"||Array.isArray(profile)||
+    Object.keys(profile).length!==names.length||!names.every(n=>Object.hasOwn(profile,n)&&
+      typeof profile[n]==="number"&&Number.isFinite(profile[n])&&profile[n]>=-1&&profile[n]<=1))
+   throw Error("6項目の有限な数値（-1〜1）が必要です");
+ return Object.fromEntries(names.map(n=>[n,profile[n]]));
+}
+function isSignedProfile(list){
+ const names=Object.keys(labels);
+ return list.length===6&&names.every(n=>list.filter(c=>c.name===n&&c.indices.length===2&&c.min===-1&&c.max===1).length===1);
+}
+const api={controls,apply,validateProfile,isSignedProfile};
 if(typeof module==="object"&&module.exports)module.exports=api;else root.BeautyOptMorphControls=api;
 })(globalThis);
