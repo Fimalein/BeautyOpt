@@ -1,4 +1,4 @@
-"""Experimental CPU photo-to-face-surface CLI using existing MediaPipe and Blender.
+"""Experimental CPU photo-to-face-surface CLI using existing MediaPipe and Trimesh or Blender.
 No downloads, hosted inference, or full-head identity reconstruction.
 """
 import argparse
@@ -65,12 +65,31 @@ def read_image(path):
         rgb=np.ascontiguousarray(np.asarray(ImageOps.exif_transpose(src).convert("RGB")))
     return mp.Image(image_format=mp.ImageFormat.SRGB,data=rgb)
 
+def export_trimesh(v,f,output):
+    import trimesh
+    import numpy as np
+    if trimesh.__version__!="4.6.8":
+        raise ValueError("Require reviewed Trimesh 4.6.8")
+    # Metric face geometry already follows Y-up; convert centimeters to meters.
+    mesh=trimesh.Trimesh(vertices=np.asarray(v,dtype=np.float32)*.01,
+                         faces=f,process=False)
+    # Preserve source triangle indexing. No repair, smoothing or rescaling.
+    payload=trimesh.exchange.gltf.export_glb(mesh,include_normals=False)
+    if not 20<=len(payload)<=40*1024*1024 or struct.unpack_from("<III",payload)!=(0x46546c67,2,len(payload)):
+        raise ValueError("Invalid exported GLB")
+    with output.open("xb") as dst:
+        dst.write(payload)
+
 def convert(image_path,model,blender,output):
     import numpy as np
-    if not blender.is_file():raise ValueError("Specify trusted installed Blender executable")
+    if blender is not None and not blender.is_file():raise ValueError("Specify trusted installed Blender executable")
     with create_detector(model) as detector:
         count,v,f=extract_surface(detector,read_image(image_path))
     if count!=1:raise ValueError("Exactly one detected face required")
+    if blender is None:
+        export_trimesh(v,f,output)
+        print("Created private face-surface GLB (Trimesh, geometry only).")
+        return
     private=(ROOT/"private").resolve()
     # Reuse existing exporter. Temporary NPZ and GLB never leave private/.
     with tempfile.TemporaryDirectory(prefix="photo-surface-",dir=private) as tmp:
@@ -96,12 +115,13 @@ def convert(image_path,model,blender,output):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for name in ("image","model","blender","output"):
+    for name in ("image","model","output"):
         p.add_argument("--"+name,type=Path,required=True)
+    p.add_argument("--blender",type=Path,help="Optional legacy Blender exporter; default Trimesh")
     a=p.parse_args()
     try:
         output=private_new(a.output,".glb")
-        convert(a.image.resolve(strict=True),a.model.resolve(strict=True),a.blender.resolve(strict=True),output)
+        convert(a.image.resolve(strict=True),a.model.resolve(strict=True),a.blender.resolve(strict=True) if a.blender else None,output)
     except (ValueError,OSError,RuntimeError,subprocess.SubprocessError):
-        p.exit(1,"Photo surface conversion failed. Check image, model checksum, pinned dependencies, Blender and output path.\n")
+        p.exit(1,"Photo surface conversion failed. Check image, model checksum, pinned dependencies, exporter and output path.\n")
 if __name__=="__main__":main()
