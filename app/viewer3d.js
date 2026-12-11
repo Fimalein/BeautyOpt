@@ -26,14 +26,14 @@ function install(o,label){
   const nextRadius=size.length()/2;
   if(!Number.isFinite(nextRadius)||nextRadius<1e-8||nextRadius>1e6)throw Error('表示できる形状がありません');
   remove();model=o;scene.add(model);center=box.getCenter(new THREE.Vector3());radius=nextRadius;
-  model.traverse(n=>{if(!n.morphTargetInfluences)return;for(const [name,i] of Object.entries(n.morphTargetDictionary||{})){
-    if(entries.length>=128||!Number.isInteger(i)||i<0||i>=n.morphTargetInfluences.length)continue;
-    const initial=n.morphTargetInfluences[i];
-    if(!Number.isFinite(initial)||initial<0||initial>1)continue;
+  const api=globalThis.BeautyOptMorphControls;
+  model.traverse(n=>{if(!n.morphTargetInfluences)return;for(const control of api.controls(n.morphTargetDictionary,n.morphTargetInfluences)){
+    if(entries.length>=128)continue;
+    const {initial}=control;
     const label=document.createElement('label'), title=document.createElement('span'),input=document.createElement('input'),out=document.createElement('output');
-    title.textContent=(n.name?n.name+' / ':'')+name;input.type='range';input.min='0';input.max='1';input.step='.01';input.value=String(initial);input.setAttribute('aria-label',title.textContent);out.textContent=initial.toFixed(2);
-    input.addEventListener('input',()=>{n.morphTargetInfluences[i]=Number(input.value);out.textContent=Number(input.value).toFixed(2);draw();});
-    label.append(title,input,out);morphs.append(label);entries.push({n,i,initial,input,out});
+    title.textContent=(n.name?n.name+' / ':'')+control.label;input.type='range';input.min=String(control.min);input.max=String(control.max);input.step='.01';input.value=String(initial);input.setAttribute('aria-label',title.textContent);out.textContent=initial.toFixed(2);
+    input.addEventListener('input',()=>{api.apply(n.morphTargetInfluences,control,Number(input.value));out.textContent=Number(input.value).toFixed(2);draw();});
+    label.append(title,input,out);morphs.append(label);entries.push({n,control,initial,input,out});
   }});
   if(!entries.length)morphs.textContent='操作可能なモーフターゲットはありません。';
   view(0,1);status.textContent=label+' — '+entries.length+'項目の形状変更（最大128）';
@@ -49,7 +49,7 @@ function demo(){
 }
 $('demo').onclick=demo;$('clear').onclick=()=>{if(!busy){remove();status.textContent='モデル未選択';}};
 $('front').onclick=()=>view(0,1);$('side').onclick=()=>view(1,0);$('reset-view').onclick=()=>view(0,1);
-$('reset-morphs').onclick=()=>{for(const e of entries){e.n.morphTargetInfluences[e.i]=e.initial;e.input.value=String(e.initial);e.out.textContent=e.initial.toFixed(2);}draw();};
+$('reset-morphs').onclick=()=>{for(const e of entries){globalThis.BeautyOptMorphControls.apply(e.n.morphTargetInfluences,e.control,e.initial);e.input.value=String(e.initial);e.out.textContent=e.initial.toFixed(2);}draw();};
 file.addEventListener('change',async()=>{const f=file.files?.[0];file.value='';if(!f||busy)return;
   busy=true;file.disabled=true;status.textContent='読み込み中…';let next;
   try{
