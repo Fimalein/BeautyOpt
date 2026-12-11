@@ -1,0 +1,13 @@
+# M9 render audit gallery
+
+This is a diagnostic harness, not a new rendering algorithm. It contains only synthetic identities and styles, generated from the public schemas. No real face, photo, user measurement, preference or external asset is used.
+
+Open app/render-audit.html directly (or follow the link in index.html). The gallery shows v1 and v2 side by side at identical identity and style settings, filterable by five synthetic identity conditions. Each condition crosses seven style settings: bare, center, sheer, full, side, bob, and a high-contrast stress combination. The 5×7=35 pairs yield 70 SVGs. These are deliberately selected stress cases, not a representative sample of people.
+
+## Evidence
+Three isolated JS callbacks passed: fixture uniqueness/validation, deterministic finite SVG structure and local references across all 70 renderings, and unchanged bare SVG vs differing styled SVG. Output lengths of v2 range from 2962 to 11954 characters. String checks do not guarantee valid anatomy, absence of clipping, or visible differences. The browser test runs the actual gallery, checks document-wide ID isolation, filters, mobile overflow and no external requests; rasterizes each SVG at 320x320 on white and compares RGB pixel counts at equal position. Bare versions must agree; each styled version must differ. Difference counts do not measure quality or perceptual relevance. Browser CI pending at PR creation.
+
+CI uploads synthetic-render-audit/render-audit.png and pixel-counts.json for 14 days, if browser test succeeds. Only synthetic cases appear in this artifact. No private data in screenshot. No image files in the git repository. Gallery can be opened locally without network or installation.
+
+## Manual review protocol
+Inspect hairline/scalp coverage, unintended gaps and occlusion at the brow/eye boundary, strand shapes and face framing, eye/lash alignment, lip seam, blush/contour edge clipping, color transitions across palettes, and any inconsistent depth cues. Record fixture id, renderer version, screenshot crop, actual defect vs expected style, severity and reproducible parameter values. Review at native 320x320 and enlarged view. Compare v1/v2 for same fixture, not different identities. Do not conflate a stylized design preference with a geometric defect. No human visual review or aesthetic validity has been performed in this PR; do not mark it passed. Next: prioritize concrete observed defects, add regression fixture per fix, keep renderer version explicit when preferences are collected. Real-photo calibration and MPFB/Blender extension remain independent future work.

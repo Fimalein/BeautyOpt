@@ -1,0 +1,5 @@
+"use strict";
+const test=require("node:test"),a=require("node:assert/strict"),f=require("../app/model.js"),h=require("../app/hair.js"),m=require("../app/makeup.js"),r=require("../app/renderer.js"),audit=require("../app/render-audit.js");
+test("35 synthetic fixtures, deterministic identifiers, validated schemas",()=>{const rows=audit.fixtures(f,h,m);a.equal(rows.length,35);a.equal(new Set(rows.map(x=>x.id)).size,35);for(const x of rows){f.validate(x.identity);h.validate(x.hair);m.validate(x.makeup);}a.deepEqual(rows,audit.fixtures(f,h,m));});
+test("70 valid deterministic SVG structures with isolated references",()=>{const all=[];for(const row of audit.fixtures(f,h,m))for(const v of ["v1","v2"]){const x=audit.render(row,v,f,h,m,r);a.ok(Object.values(audit.inspect(x)).every(Boolean),row.id);a.equal(x,audit.render(row,v,f,h,m,r));all.push(...[...x.matchAll(/\bid="([^"]+)"/g)].map(z=>z[1]));}a.equal(new Set(all).size,all.length);});
+test("bare renders identical in both versions; styled renders differ",()=>{for(const row of audit.fixtures(f,h,m)){const x=audit.render(row,"v1",f,h,m,r),y=audit.render(row,"v2",f,h,m,r);a.equal(x===y,row.id.endsWith("-bare"));}});
