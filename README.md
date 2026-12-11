@@ -28,6 +28,8 @@ Photo calibration, beauty knowledge, preference learning and 3D integration are 
 
 ## Documentation
 
+- [Local prepared-mesh GLB export (experimental)](docs/m10-local-glb-export.md)
+
 - [Architecture and acceptance criteria](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
 - [Privacy and third-party licensing](docs/privacy.md)
