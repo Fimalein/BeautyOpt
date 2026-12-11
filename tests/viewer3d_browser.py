@@ -28,7 +28,7 @@ def make_glb():
     return struct.pack("<III",0x46546c67,2,28+len(data)+len(binary))+struct.pack("<II",len(data),0x4e4f534a)+data+struct.pack("<II",len(binary),0x004e4942)+binary
 with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp)
-    for name in ("viewer3d.html","viewer3d.js","glb-local.js"):
+    for name in ("viewer3d.html","viewer3d.js","glb-local.js","morph-controls.js"):
         (d/name).write_bytes((ROOT/"app"/name).read_bytes())
     subprocess.run(["bash",str(ROOT/"tools/stage_three.sh"),str(d)],check=True)
     handler=functools.partial(http.server.SimpleHTTPRequestHandler,directory=tmp)
@@ -63,17 +63,19 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.locator("#local-file").set_input_files(fixture)
                 expect(page.locator("#viewer-status")).to_contain_text("ローカルGLB", timeout=30000)
                 labels=page.locator("#morphs label")
-                expect(labels).to_have_count(12)
+                expect(labels).to_have_count(6)
                 for name in ("noseWidth","noseLength","mouthWidth","chinLength","faceWidth","faceHeight"):
-                    for direction in ("negative","positive"):
-                        key=name+"_"+direction
-                        slider=page.get_by_role("slider",name=re.compile(key+"$"))
-                        expect(slider).to_have_count(1)
-                        slider.fill("0.5")
-                expect(page.locator("#morphs output")).to_have_text(["0.50"]*12)
+                    slider=page.get_by_role("slider",name=re.compile(re.escape("（"+name+"）")+"$"))
+                    expect(slider).to_have_count(1)
+                    expect(slider).to_have_attribute("min","-1")
+                    slider.fill("-0.5")
+                expect(page.locator("#morphs output")).to_have_text(["-0.50"]*6)
+                for slider in page.locator("#morphs input").all():
+                    slider.fill("0.5")
+                expect(page.locator("#morphs output")).to_have_text(["0.50"]*6)
                 page.click("#reset-morphs")
-                expect(page.locator("#morphs output")).to_have_text(["0.00"]*12)
-                print("MPFB_GLB_BROWSER: 12 named morphs and reset passed")
+                expect(page.locator("#morphs output")).to_have_text(["0.00"]*6)
+                print("MPFB_GLB_BROWSER: six signed controls and reset passed")
             page.locator("#local-file").set_input_files({"name":"bad.glb","mimeType":"model/gltf-binary","buffer":b"bad"})
             expect(page.locator("#viewer-status")).to_contain_text("読み込み失敗", timeout=15000)
             page.click("#clear")
