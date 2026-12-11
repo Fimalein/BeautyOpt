@@ -5,6 +5,8 @@ on:
       - 'tests/synthetic_landmarker_probe.py'
       - 'tests/synthetic_face_surface.py'
       - 'tests/synthetic_scan_pose.py'
+      - 'tests/synthetic_scan_frames.py'
+      - 'tools/local_scan_frames.py'
       - 'tools/scan_pose.py'
       - 'tools/local_photo_surface.py'
       - 'tools/decoded_mesh_glb.py'
@@ -122,6 +124,13 @@ jobs:
           tmp="$RUNNER_TEMP/mpfb-camera"
           sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$tmp/detector-home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
             "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tests/synthetic_scan_pose.py" --renders "$tmp/renders" --model "$tmp/face_landmarker.task"
+      - name: Select representative surfaces from synthetic MP4 and WebM
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/mpfb-camera"
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$tmp/detector-home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+            "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tests/synthetic_scan_frames.py" --renders "$tmp/renders" --model "$tmp/face_landmarker.task"
       - name: Remove temporary images and model
         if: always()
-        run: rm -rf "$RUNNER_TEMP/mpfb-camera" private/ci-synthetic-face-surface.glb private/ci-local-photo.glb private/ci-trimesh-photo.glb
+        run: rm -rf "$RUNNER_TEMP/mpfb-camera" private/ci-synthetic-face-surface.glb private/ci-local-photo.glb private/ci-trimesh-photo.glb private/ci-synthetic-scan.npz
