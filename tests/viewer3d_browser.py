@@ -2,6 +2,8 @@
 import functools
 import http.server
 import json
+import os
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -56,6 +58,22 @@ with tempfile.TemporaryDirectory() as tmp:
             expect(page.locator("#morphs output")).to_have_text("0.60")
             page.click("#reset-morphs")
             expect(page.locator("#morphs output")).to_have_text("0.00")
+            fixture=os.environ.get("MPFB_GLB_FIXTURE")
+            if fixture:
+                page.locator("#local-file").set_input_files(fixture)
+                expect(page.locator("#viewer-status")).to_contain_text("ローカルGLB", timeout=30000)
+                labels=page.locator("#morphs label")
+                expect(labels).to_have_count(12)
+                for name in ("noseWidth","noseLength","mouthWidth","chinLength","faceWidth","faceHeight"):
+                    for direction in ("negative","positive"):
+                        key=name+"_"+direction
+                        slider=page.get_by_role("slider",name=re.compile(key+"$"))
+                        expect(slider).to_have_count(1)
+                        slider.fill("0.5")
+                expect(page.locator("#morphs output")).to_have_text(["0.50"]*12)
+                page.click("#reset-morphs")
+                expect(page.locator("#morphs output")).to_have_text(["0.00"]*12)
+                print("MPFB_GLB_BROWSER: 12 named morphs and reset passed")
             page.locator("#local-file").set_input_files({"name":"bad.glb","mimeType":"model/gltf-binary","buffer":b"bad"})
             expect(page.locator("#viewer-status")).to_contain_text("読み込み失敗", timeout=15000)
             page.click("#clear")
