@@ -11,15 +11,18 @@ from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
 def make_glb():
-    doc={"asset":{"version":"2.0"},"buffers":[{"byteLength":36}],
-        "bufferViews":[{"buffer":0,"byteLength":36,"target":34962}],
+    doc={"asset":{"version":"2.0"},"buffers":[{"byteLength":72}],
+        "bufferViews":[{"buffer":0,"byteLength":36,"target":34962},
+          {"buffer":0,"byteOffset":36,"byteLength":36,"target":34962}],
         "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",
-          "min":[0,0,0],"max":[1,1,0]}],
-        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+          "min":[0,0,0],"max":[1,1,0]},
+          {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[0,.5,0]}],
+        "meshes":[{"weights":[0],"extras":{"targetNames":["synthetic-height"]},
+          "primitives":[{"attributes":{"POSITION":0},"targets":[{"POSITION":1}]}]}],
         "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0}
     data=json.dumps(doc).encode()
     data+=b" "*((-len(data))%4)
-    binary=struct.pack("<9f",0,0,0,1,0,0,0,1,0)
+    binary=struct.pack("<18f",0,0,0,1,0,0,0,1,0, 0,0,0,0,0,0,0,.5,0)
     return struct.pack("<III",0x46546c67,2,28+len(data)+len(binary))+struct.pack("<II",len(data),0x4e4f534a)+data+struct.pack("<II",len(binary),0x004e4942)+binary
 with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp)
@@ -48,6 +51,11 @@ with tempfile.TemporaryDirectory() as tmp:
             page.click("#side")
             page.locator("#local-file").set_input_files({"name":"triangle.glb","mimeType":"model/gltf-binary","buffer":make_glb()})
             expect(page.locator("#viewer-status")).to_contain_text("ローカルGLB", timeout=15000)
+            expect(page.locator("#morphs label")).to_contain_text("synthetic-height")
+            page.locator("#morphs input").fill("0.60")
+            expect(page.locator("#morphs output")).to_have_text("0.60")
+            page.click("#reset-morphs")
+            expect(page.locator("#morphs output")).to_have_text("0.00")
             page.locator("#local-file").set_input_files({"name":"bad.glb","mimeType":"model/gltf-binary","buffer":b"bad"})
             expect(page.locator("#viewer-status")).to_contain_text("読み込み失敗", timeout=15000)
             page.click("#clear")
