@@ -4,6 +4,7 @@ on:
     paths:
       - 'tests/synthetic_landmarker_probe.py'
       - 'tests/synthetic_face_surface.py'
+      - 'tools/local_photo_surface.py'
       - 'tools/decoded_mesh_glb.py'
       - 'tests/mpfb_camera_audit.py'
       - 'tests/mpfb_interaction_probe.py'
@@ -67,7 +68,7 @@ jobs:
           curl --fail --location --proto '=https' --retry 2 --connect-timeout 20 --max-time 120 https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task -o "$tmp/face_landmarker.task"
           echo "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff  $tmp/face_landmarker.task" | sha256sum -c -
           python -m venv "$tmp/venv"
-          "$tmp/venv/bin/python" -m pip install --only-binary=:all: mediapipe==0.10.21 numpy==1.26.4
+          "$tmp/venv/bin/python" -m pip install --only-binary=:all: mediapipe==0.10.21 numpy==1.26.4 pillow==11.3.0
           "$tmp/venv/bin/python" -m pip check
           "$tmp/venv/bin/python" -m pip freeze
           mkdir -p "$tmp/detector-home"
@@ -92,6 +93,15 @@ jobs:
           else
             echo "MP_SURFACE_GLB: no frontal surface; conversion skipped"
           fi
+      - name: Exercise actual local photo-to-GLB command with synthetic image
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/mpfb-camera"
+          blender_bin="$(command -v blender)"
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$tmp/detector-home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+            "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tools/local_photo_surface.py" --image "$tmp/renders/neutral_0.png" --model "$tmp/face_landmarker.task" --blender "$blender_bin" --output private/ci-local-photo.glb
+          node -e 'const fs=require("fs"); const b=fs.readFileSync("private/ci-local-photo.glb"); require("./app/glb-local.js").validate(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)); console.log("LOCAL_PHOTO_GLB: viewer input gate passed")'
       - name: Remove temporary images and model
         if: always()
-        run: rm -rf "$RUNNER_TEMP/mpfb-camera" private/ci-synthetic-face-surface.glb
+        run: rm -rf "$RUNNER_TEMP/mpfb-camera" private/ci-synthetic-face-surface.glb private/ci-local-photo.glb
