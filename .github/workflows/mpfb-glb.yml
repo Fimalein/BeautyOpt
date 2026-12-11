@@ -10,6 +10,7 @@ on:
       - 'app/morph-controls.js'
       - 'tools/stage_three.sh'
       - 'tools/blender_shape_bridge.py'
+      - 'tools/local_glb_export.py'
       - '.github/workflows/mpfb-glb.yml'
   workflow_dispatch:
 permissions:
