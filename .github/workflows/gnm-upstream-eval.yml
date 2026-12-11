@@ -1,0 +1,75 @@
+name: GNM upstream evaluation (experimental)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/gnm-upstream-eval.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  upstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      PUPPET_SHA: 888b83dca52e16bb84841337ef27a0f93aff3640
+      GNM_SHA: 6a05f3d61b80f5d486a1587c180e56f306483cba
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      TF_CPP_MIN_LOG_LEVEL: '2'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fetch pinned source (no repository credentials)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for spec in puppet:edualvarado/gnm-webcam-puppet:"$PUPPET_SHA" gnm:google/GNM:"$GNM_SHA"; do
+            IFS=: read -r dir remote sha <<< "$spec"
+            git init "$dir"
+            git -C "$dir" fetch --depth=1 "https://github.com/$remote.git" "$sha"
+            git -C "$dir" checkout --detach FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
+          done
+      - name: Install and run upstream Python numerical checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet"
+          python -m venv "$RUNNER_TEMP/gnm-venv"
+          source "$RUNNER_TEMP/gnm-venv/bin/activate"
+          python -m pip install "$RUNNER_TEMP/gnm"
+          python -m pip freeze
+          mkdir -p webcam_puppet/assets
+          curl --fail --location --retry 3 --max-time 180 -o webcam_puppet/assets/face_landmarker.task https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+          sha256sum webcam_puppet/assets/face_landmarker.task
+          python -m web_puppet.tools.export_assets
+          test -s web_puppet/public/assets/gnm_head.bin
+          test -s web_puppet/public/assets/gnm_head.json
+          sha256sum web_puppet/public/assets/gnm_head.*
+          python -m web_puppet.tools.export_assets_test
+          python -m web_puppet.tools.dump_test_vectors
+      - name: Locked JS dependencies, upstream tests and static build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          node --version
+          npm ci
+          npm run sync-assets
+          npm test
+          npm run build
+          test -s dist/index.html
+          test -s dist/assets/gnm_head.bin
+          test -s dist/assets/face_landmarker.task
+          du -sh dist
+      - name: Summarize scope
+        if: success()
+        run: |
+          echo 'Pinned-source export, upstream numerical tests and static build passed. This is not a webcam or human geometry validation.' >> "$GITHUB_STEP_SUMMARY"
