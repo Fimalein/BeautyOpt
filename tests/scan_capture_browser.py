@@ -24,6 +24,15 @@ try:
             page.click("#start")
             expect(page.locator("#record")).to_be_enabled(timeout=15000)
             assert page.evaluate("document.querySelector('video').srcObject.getAudioTracks().length")==0
+            expect(page.locator("#camera")).to_be_enabled(timeout=10000)
+            device_id=page.evaluate("document.querySelector('video').srcObject.getVideoTracks()[0].getSettings().deviceId")
+            assert device_id
+            page.evaluate("window.previousTrack=document.querySelector('video').srcObject.getVideoTracks()[0]")
+            page.select_option("#camera",value="")
+            expect(page.locator("#record")).to_be_enabled(timeout=15000)
+            assert page.evaluate("window.previousTrack.readyState==='ended'")
+            expect(page.locator("#camera")).to_be_enabled(timeout=10000)
+            assert page.evaluate("document.querySelector('video').srcObject.getVideoTracks()[0].readyState==='live'")
             page.click("#record")
             expect(page.locator("#camera")).to_be_disabled()
             for i in range(7):
