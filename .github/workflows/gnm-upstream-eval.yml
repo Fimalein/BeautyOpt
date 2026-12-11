@@ -256,6 +256,118 @@ jobs:
               server.shutdown()
               server.server_close()
           PY
+      - name: Render-to-landmark synthetic image diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          source "$RUNNER_TEMP/gnm-venv/bin/activate"
+          cat > beautyopt-probe.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><title>GNM image probe</title><canvas id="view"></canvas><script type="module" src="/src/beautyopt-probe.ts"></script>
+          HTML
+          cat > src/beautyopt-probe.ts <<'TS'
+          import * as THREE from 'three';
+          import {FaceLandmarker, FilesetResolver} from '@mediapipe/tasks-vision';
+          import {loadGnmModel} from './gnm.ts';
+          import {fitIdentity, type Landmark} from './fit.ts';
+          async function run(){
+            const model=await loadGnmModel('assets');
+            const corr=model.correspondence!;
+            const zero=new Float32Array(model.expressionDim);
+            const files=await FilesetResolver.forVisionTasks('mediapipe/wasm');
+            const detector=await FaceLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'assets/face_landmarker.task',delegate:'CPU'},runningMode:'IMAGE',numFaces:1});
+            const canvas=document.querySelector<HTMLCanvasElement>('#view')!;
+            const renderer=new THREE.WebGLRenderer({canvas,antialias:true,preserveDrawingBuffer:true});
+            renderer.setSize(640,640,false);
+            renderer.setClearColor(0xcccccc);
+            const scene=new THREE.Scene();
+            scene.add(new THREE.HemisphereLight(0xffffff,0x777777,2));
+            const light=new THREE.DirectionalLight(0xffffff,2);
+            light.position.set(0.3,0.5,1);scene.add(light);
+            const camera=new THREE.PerspectiveCamera(35,1,0.001,10);
+            const grouped=model.groupTrianglesByComponent();
+            const materials=model.manifest.model.componentNames.map(name=>new THREE.MeshStandardMaterial({color:/eye/i.test(name)?0xe2dfdc:/teeth/i.test(name)?0xe8ddd2:/tongue/i.test(name)?0xa75b56:0xc99983,roughness:0.9,side:THREE.DoubleSide}));
+            const geometry=new THREE.BufferGeometry();
+            geometry.setIndex(new THREE.BufferAttribute(grouped.indices,1));
+            for(const g of grouped.groups)geometry.addGroup(g.start,g.count,g.component);
+            const mesh=new THREE.Mesh(geometry,materials);scene.add(mesh);
+            function error(truth:Float32Array,estimate:Float32Array){
+              const a=Float32Array.from(model.bindPose(truth,zero)),b=model.bindPose(estimate,zero);
+              let sum=0;
+              for(let i=0;i<a.length;i++)sum+=(a[i]-b[i])**2;
+              const rms=1000*Math.sqrt(sum/model.vertexCount);
+              if(!Number.isFinite(rms))throw Error('nonfinite mesh error');return rms;
+            }
+            const cases=[[0,0,0,0],[1.2,-0.8,0.6,-0.4],[-0.6,1.3,-1.0,0.8]];
+            const results=[];
+            for(let id=0;id<cases.length;id++){
+              const truth=new Float32Array(model.identityDim);truth.set(cases[id]);
+              const vertices=Float32Array.from(model.bindPose(truth,zero));
+              geometry.setAttribute('position',new THREE.BufferAttribute(vertices,3));geometry.computeVertexNormals();geometry.computeBoundingSphere();
+              const box=new THREE.Box3();
+              for(const v of corr.vertices)box.expandByPoint(new THREE.Vector3(vertices[3*v],vertices[3*v+1],vertices[3*v+2]));
+              const center=box.getCenter(new THREE.Vector3());
+              const span=box.getSize(new THREE.Vector3());
+              const distance=Math.max(span.x,span.y)*0.82/Math.tan(35*Math.PI/360);
+              const fits:Float32Array[]=[];
+              const rows=[];
+              for(const yaw of [0,-20,20,-35,35]){
+                const a=yaw*Math.PI/180;
+                camera.position.copy(center).add(new THREE.Vector3(Math.sin(a)*distance,0,Math.cos(a)*distance));
+                camera.lookAt(center);renderer.render(scene,camera);
+                const detection=detector.detect(canvas).faceLandmarks[0];
+                if(!detection){rows.push({yaw,detected:false});continue;}
+                const landmarks:Landmark[]=detection.map(p=>({x:p.x,y:p.y,z:p.z}));
+                if(!landmarks.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z)))throw Error('nonfinite detection');
+                const fit=fitIdentity(model,landmarks,1);
+                fits.push(fit.identity);
+                rows.push({yaw,detected:true,meshRms:error(truth,fit.identity),landmarkRms:fit.rmsAfter});
+              }
+              const mean=fits.length?Float32Array.from({length:model.identityDim},(_,k)=>fits.reduce((s,f)=>s+f[k],0)/fits.length):null;
+              results.push({id,templateRms:error(truth,new Float32Array(model.identityDim)),detected:fits.length,rows,averageMeshRms:mean?error(truth,mean):null});
+            }
+            detector.close();geometry.dispose();materials.forEach(m=>m.dispose());renderer.dispose();
+            return results;
+          }
+          (window as any).probe=run().then(results=>({results}),error=>({error:String(error)}));
+          TS
+          # Use the upstream Vite build and local assets; the temporary page
+          # is never published. Keep the original viewer/tracker inputs.
+          sed -i "/tracker: resolve(here, 'tracker.html'),/a\\        probe: resolve(here, 'beautyopt-probe.html')," vite.config.ts
+          npm run build
+          cd dist
+          python - <<'PY'
+          import http.server, threading, json
+          from playwright.sync_api import sync_playwright
+          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),http.server.SimpleHTTPRequestHandler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          base=f"http://127.0.0.1:{server.server_port}"
+          try:
+              with sync_playwright() as p:
+                  browser=p.chromium.launch(args=["--enable-unsafe-swiftshader","--use-angle=swiftshader"])
+                  context=browser.new_context(service_workers="block")
+                  external=[]
+                  def guard(route):
+                      if route.request.url.startswith(base+"/"):
+                          route.continue_()
+                      else:
+                          external.append(route.request.url);route.abort()
+                  context.route("**/*",guard)
+                  page=context.new_page()
+                  page.goto(base+"/beautyopt-probe.html")
+                  page.wait_for_function("!!window.probe",timeout=60000)
+                  report=page.evaluate("window.probe")
+                  assert "error" not in report,report
+                  assert not external,external
+                  assert len(report["results"])==3,report
+                  for row in report["results"]:
+                      print("GNM_RENDER_CASE "+json.dumps(row,allow_nan=False))
+                  detected=sum(r["detected"] for r in report["results"])
+                  print("GNM_RENDER_SUMMARY "+json.dumps({"detected":detected,"attempted":15,"status":"diagnostic_only" if detected else "inconclusive_no_detection"}))
+                  browser.close()
+          finally:
+              server.shutdown();server.server_close()
+          PY
       - name: Summarize scope
         if: success()
         run: |
