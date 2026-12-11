@@ -69,7 +69,73 @@ jobs:
           test -s dist/assets/gnm_head.bin
           test -s dist/assets/face_landmarker.task
           du -sh dist
+      - name: Offline-runtime browser smoke (synthetic camera)
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/gnm-venv/bin/activate"
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          cd "$RUNNER_TEMP/puppet/web_puppet/dist"
+          python - <<'PY'
+          import functools
+          import http.server
+          import threading
+          from playwright.sync_api import sync_playwright, expect
+          server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+          threading.Thread(target=server.serve_forever, daemon=True).start()
+          base = f"http://127.0.0.1:{server.server_port}"
+          try:
+              with sync_playwright() as p:
+                  browser = p.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"])
+                  for viewport in ({"width":1280,"height":900}, {"width":390,"height":844}):
+                      context = browser.new_context(viewport=viewport, permissions=["camera"], service_workers="block")
+                      unexpected = []
+                      def guard(route):
+                          if route.request.url.startswith(base + "/"):
+                              route.continue_()
+                          else:
+                              unexpected.append(route.request.url)
+                              route.abort()
+                      context.route("**/*", guard)
+                      page = context.new_page()
+                      errors = []
+                      page.on("pageerror", lambda e: errors.append(str(e)))
+                      page.add_init_script("""
+                      window.cameraCalls = 0;
+                      window.capturedTracks = [];
+                      const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+                      navigator.mediaDevices.getUserMedia = async constraints => {
+                        window.cameraCalls++;
+                        const stream = await original(constraints);
+                        window.capturedTracks.push(...stream.getTracks());
+                        return stream;
+                      };
+                      """)
+                      page.goto(base + "/index.html")
+                      expect(page.locator("#status")).to_contain_text("64 identity", timeout=60000)
+                      expect(page.locator("#cost")).to_contain_text("gpu dispatch", timeout=30000)
+                      assert page.evaluate("window.cameraCalls") == 0
+                      page.get_by_role("button", name="Start camera", exact=True).click()
+                      expect(page.get_by_role("button", name="Stop camera", exact=True)).to_be_visible(timeout=60000)
+                      assert page.evaluate("window.capturedTracks.some(t=>t.kind==='video'&&t.readyState==='live')")
+                      assert page.evaluate("window.capturedTracks.every(t=>t.kind==='video')")
+                      expect(page.locator("#pipStatus")).to_contain_text("no face", timeout=30000)
+                      page.get_by_role("button", name="Fit identity", exact=True).click()
+                      expect(page.locator("#verify")).to_contain_text("fit needs a detected face")
+                      page.get_by_role("button", name="Stop camera", exact=True).click()
+                      expect(page.get_by_role("button", name="Start camera", exact=True)).to_be_visible()
+                      assert page.evaluate("window.capturedTracks.every(t=>t.readyState==='ended')")
+                      assert not errors, errors
+                      assert not unexpected, unexpected
+                      print("GNM_BROWSER_SMOKE", viewport, "local model, fake camera, no-face gate and stop passed")
+                      context.close()
+                  browser.close()
+          finally:
+              server.shutdown()
+              server.server_close()
+          PY
       - name: Summarize scope
         if: success()
         run: |
-          echo 'Pinned-source export, upstream numerical tests and static build passed. This is not a webcam or human geometry validation.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Pinned-source export, upstream numerical tests, static build and synthetic-camera browser smoke passed. Physical cameras and human geometry remain unvalidated.' >> "$GITHUB_STEP_SUMMARY"
