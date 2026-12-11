@@ -55,6 +55,118 @@ jobs:
           sha256sum web_puppet/public/assets/gnm_head.*
           python -m web_puppet.tools.export_assets_test
           python -m web_puppet.tools.dump_test_vectors
+      - name: Apply experimental camera lifecycle hardening to pinned upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          python - <<'PY'
+          from pathlib import Path
+          def replace(s, old, new):
+              if s.count(old)!=1:
+                  raise RuntimeError("Pinned source changed: "+old[:100])
+              return s.replace(old,new)
+          p=Path("src/pip.ts")
+          s=p.read_text()
+          s=replace(s,"  latest: FaceFrame | null = null;", """  private lastFace: FaceFrame | null = null;
+            private lastFaceAt = -Infinity;
+            private lastVideoTime = -1;
+            private generation = 0;
+            private starting = false;
+            private raf = 0;
+            get latest(): FaceFrame | null {
+              return this.running && performance.now()-this.lastFaceAt <= 500 ? this.lastFace : null;
+            }""")
+          s=replace(s,"  showPoints?: boolean;","  showPoints?: boolean;\n  onStopped?: () => void;")
+          s=replace(s,"  private readonly showPoints: boolean;","  private readonly showPoints: boolean;\n  private readonly onStopped?: () => void;")
+          s=replace(s,"    this.showPoints = showPoints;","    this.showPoints = showPoints;\n    this.onStopped = options.onStopped;")
+          begin=s.index("  async start(): Promise<void> {")
+          end=s.index("  private loop = ",begin)
+          s=s[:begin]+"""  async start(): Promise<void> {
+              if (this.running || this.starting) return;
+              if (document.hidden) throw new Error('Camera requires a visible page');
+              const ticket=++this.generation;
+              this.starting=true;
+              let tracker: FaceTracker | null=null;
+              let stream: MediaStream | null=null;
+              const valid=()=>ticket===this.generation && !document.hidden;
+              try {
+                tracker=await FaceTracker.create();
+                if (!valid()) throw new Error('Camera start cancelled');
+                stream=await navigator.mediaDevices.getUserMedia({
+                  audio:false, video:{facingMode:{ideal:'user'},width:{ideal:1280},height:{ideal:720}},
+                });
+                if (!valid()) throw new Error('Camera start cancelled');
+                this.tracker=tracker; tracker=null;
+                this.stream=stream; stream=null;
+                this.video.srcObject=this.stream;
+                for (const track of this.stream.getVideoTracks()) {
+                  track.addEventListener('ended',()=>{if(ticket===this.generation)this.stop();},{once:true});
+                }
+                await this.video.play();
+                if (!valid()) throw new Error('Camera start cancelled');
+                this.running=true;
+                this.previous=performance.now();
+                this.lastVideoTime=-1;
+                this.loop();
+              } catch(error) {
+                if(ticket===this.generation)this.stop();
+                throw error;
+              } finally {
+                tracker?.close();
+                stream?.getTracks().forEach(t=>t.stop());
+                if(ticket===this.generation)this.starting=false;
+              }
+            }
+          
+            stop(): void {
+              const wasActive=this.starting||this.running||!!this.stream;
+              ++this.generation;
+              this.starting=false;
+              this.running=false;
+              cancelAnimationFrame(this.raf);
+              for(const track of this.stream?.getTracks()??[])track.stop();
+              this.stream=null;
+              this.video.srcObject=null;
+              this.tracker?.close();
+              this.tracker=null;
+              this.lastFace=null;
+              this.lastFaceAt=-Infinity;
+              this.lastVideoTime=-1;
+              this.fps=0;
+              this.context.clearRect(0,0,this.size,this.size);
+              if(wasActive)this.onStopped?.();
+            }
+          
+          """+s[end:]
+          begin=s.index("      const frame = this.tracker.detect(this.video, now);")
+          end=s.index("      const crop = ",begin)
+          s=s[:begin]+"""      if (this.video.currentTime !== this.lastVideoTime && this.video.readyState >= 2) {
+                  this.lastVideoTime=this.video.currentTime;
+                  try {
+                    this.lastFace=this.tracker.detect(this.video,now);
+                    this.lastFaceAt=now;
+                  } catch {
+                    this.stop();
+                    return;
+                  }
+                }
+          
+          """+s[end:]
+          s=replace(s,"    requestAnimationFrame(this.loop);","    this.raf=requestAnimationFrame(this.loop);")
+          p.write_text(s)
+          p=Path("src/main.ts")
+          s=p.read_text()
+          s=replace(s,"  const pip = new FacePip(pipCanvas, { size: 480 });","""  const pip = new FacePip(pipCanvas, { size: 480, onStopped:()=>{
+                pipCanvas.classList.remove('live');
+                pipStatus.textContent='';
+                camera.textContent='Start camera';
+              } });
+              window.addEventListener('pagehide',()=>pip.stop());
+              document.addEventListener('visibilitychange',()=>{if(document.hidden)pip.stop();});""")
+          s=replace(s,"      await pip.start();\n      pipCanvas.classList.add('live');","      await pip.start();\n      if(!pip.isRunning)throw new Error('Camera start cancelled');\n      pipCanvas.classList.add('live');")
+          p.write_text(s)
+          PY
       - name: Locked JS dependencies, upstream tests and static build
         shell: bash
         run: |
