@@ -44,6 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
             page.on("request",lambda r:external.append(r.url) if not r.url.startswith((base+"/","blob:","data:")) else None)
             page.goto(base+"/viewer3d.html")
             expect(page.locator("#viewer-status")).to_contain_text("合成サンプル", timeout=15000)
+            expect(page.locator("#profile-save")).to_be_disabled()
             slider=page.locator("#morphs input")
             assert slider.count()==1
             slider.fill("0.75")
@@ -75,11 +76,26 @@ with tempfile.TemporaryDirectory() as tmp:
                 expect(page.locator("#morphs output")).to_have_text(["0.50"]*6)
                 page.click("#reset-morphs")
                 expect(page.locator("#morphs output")).to_have_text(["0.00"]*6)
-                print("MPFB_GLB_BROWSER: six signed controls and reset passed")
+                expect(page.locator("#profile-save")).to_be_enabled()
+                page.locator("#morphs input").first.fill("-0.35")
+                with page.expect_download() as download:
+                    page.click("#profile-save")
+                profile=json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+                assert profile["noseWidth"]==-.35 and len(profile)==6
+                page.click("#reset-morphs")
+                page.locator("#profile-file").set_input_files({"name":"profile.json","mimeType":"application/json","buffer":json.dumps(profile).encode()})
+                expect(page.locator("#profile-status")).to_contain_text("適用しました")
+                expect(page.locator("#morphs output").first).to_have_text("-0.35")
+                bad={**profile,"noseWidth":2}
+                page.locator("#profile-file").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+                expect(page.locator("#profile-status")).to_contain_text("適用失敗")
+                expect(page.locator("#morphs output").first).to_have_text("-0.35")
+                print("MPFB_GLB_BROWSER: six signed controls, reset, profile export/import and invalid rejection passed")
             page.locator("#local-file").set_input_files({"name":"bad.glb","mimeType":"model/gltf-binary","buffer":b"bad"})
             expect(page.locator("#viewer-status")).to_contain_text("読み込み失敗", timeout=15000)
             page.click("#clear")
             assert page.locator("#viewer-status").inner_text()=="モデル未選択"
+            expect(page.locator("#profile-save")).to_be_disabled()
             assert not errors,errors
             assert not external,external
             browser.close()
