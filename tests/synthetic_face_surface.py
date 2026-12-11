@@ -4,53 +4,29 @@ Version-specific Python packet access; not a stable public Tasks API.
 No custom landmark triangulation or normalized-depth approximation.
 """
 import argparse
-import hashlib
 import json
 from pathlib import Path
-import runpy
+import sys
 import numpy as np
 import mediapipe as mp
-from mediapipe.python import packet_creator, packet_getter
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"tools"))
+from local_photo_surface import create_detector,extract_surface
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument("--renders",type=Path,required=True)
 p.add_argument("--model",type=Path,required=True)
 p.add_argument("--output",type=Path,required=True)
 args=p.parse_args()
-assert mp.__version__=="0.10.21"
-expected=runpy.run_path(str(ROOT/"tools/photo_targets.py"))["EXPECTED_SHA256"]
-assert hashlib.sha256(args.model.read_bytes()).hexdigest()==expected
-opts=mp.tasks.vision.FaceLandmarkerOptions(
-    base_options=mp.tasks.BaseOptions(model_asset_path=str(args.model),delegate=mp.tasks.BaseOptions.Delegate.CPU),
-    running_mode=mp.tasks.vision.RunningMode.IMAGE,num_faces=2,
-    min_face_detection_confidence=.7,min_face_presence_confidence=.7,
-    output_facial_transformation_matrixes=True)
 surfaces={}
 topology=None
-with mp.tasks.vision.FaceLandmarker.create_from_options(opts) as detector:
+with create_detector(args.model) as detector:
     for case in ("neutral","mixed"):
         for yaw in (-20,0,20):
             image=mp.Image.create_from_file(str(args.renders/(case+"_"+str(yaw)+".png")))
-            rect=detector.convert_to_normalized_rect(None,image,roi_allowed=False)
-            packets=detector._process_image_data({"image_in":packet_creator.create_image(image),
-                "norm_rect_in":packet_creator.create_proto(rect.to_pb2())})
-            packet=packets["face_geometry"]
-            geometries=[] if packet.is_empty() else packet_getter.get_proto_list(packet)
-            row={"case":case,"yaw_deg":yaw,"faces":len(geometries),"valid_surface":False}
-            if len(geometries)==1:
-                geometry=geometries[0]
-                mesh=geometry.mesh
-                assert mesh.vertex_type==0 and mesh.primitive_type==0
-                raw=np.array(mesh.vertex_buffer,dtype=np.float32)
-                indices=np.array(mesh.index_buffer,dtype=np.int32)
-                assert raw.size==468*5 and indices.size%3==0
-                v=raw.reshape(-1,5)[:,:3].copy()
-                f=indices.reshape(-1,3)
-                assert np.isfinite(raw).all() and len(f)>0 and f.min()>=0 and f.max()<len(v)
-                assert not np.any((f[:,0]==f[:,1])|(f[:,0]==f[:,2])|(f[:,1]==f[:,2]))
-                area=np.linalg.norm(np.cross(v[f[:,1]]-v[f[:,0]],v[f[:,2]]-v[f[:,0]]),axis=1)
-                assert np.isfinite(area).all() and (area>0).all()
+            count,v,f=extract_surface(detector,image)
+            row={"case":case,"yaw_deg":yaw,"faces":count,"valid_surface":False}
+            if count==1:
                 if topology is None:topology=f.copy()
                 else:assert np.array_equal(topology,f)
                 surfaces[case,yaw]=v
