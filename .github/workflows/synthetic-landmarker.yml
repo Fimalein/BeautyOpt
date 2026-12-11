@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'tests/synthetic_landmarker_probe.py'
+      - 'tests/synthetic_face_surface.py'
+      - 'tools/decoded_mesh_glb.py'
       - 'tests/mpfb_camera_audit.py'
       - 'tests/mpfb_interaction_probe.py'
       - 'tools/photo_targets.py'
@@ -76,6 +78,20 @@ jobs:
           tmp="$RUNNER_TEMP/mpfb-camera"
           sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$tmp/detector-home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
             "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tests/synthetic_landmarker_probe.py" --renders "$tmp/renders" --model "$tmp/face_landmarker.task"
+      - name: Probe upstream metric face mesh and convert synthetic result
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/mpfb-camera"
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$tmp/detector-home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+            "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tests/synthetic_face_surface.py" --renders "$tmp/renders" --model "$tmp/face_landmarker.task" --output "$tmp/surface.npz"
+          if test -s "$tmp/surface.npz"; then
+            blender --background --offline-mode --disable-autoexec --python-exit-code 1 --python tools/decoded_mesh_glb.py -- --mesh "$tmp/surface.npz" --axes gltf-y-up --output private/ci-synthetic-face-surface.glb
+            test -s private/ci-synthetic-face-surface.glb
+            echo "MP_SURFACE_GLB: synthetic conversion passed"
+          else
+            echo "MP_SURFACE_GLB: no frontal surface; conversion skipped"
+          fi
       - name: Remove temporary images and model
         if: always()
-        run: rm -rf "$RUNNER_TEMP/mpfb-camera"
+        run: rm -rf "$RUNNER_TEMP/mpfb-camera" private/ci-synthetic-face-surface.glb
