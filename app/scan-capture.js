@@ -3,6 +3,7 @@
 const $=id=>document.getElementById(id),api=globalThis.BeautyOptScan;
 const preview=$("preview"),instruction=$("instruction"),status=$("status"),progress=$("progress");
 const start=$("start"),record=$("record"),next=$("next"),cancel=$("cancel"),save=$("save");
+const camera=$("camera");
 const MAX_BYTES=32*1024*1024,MAX_MS=60000,MIN_HOLD=1000;
 let state=api.create(),phase="idle",stream=null,recorder=null,chunks=[],bytes=0,video=null,timer=null,holdTimer=null,epoch=0,stepStarted=0;
 let urls=new Set();
@@ -14,6 +15,7 @@ function render(){
  progress.value=state.index;
  start.disabled=phase!=="idle"&&phase!=="ready";
  record.disabled=phase!=="preview";
+ camera.disabled=phase!=="preview"||camera.options.length<2;
  next.disabled=phase!=="recording"||performance.now()-stepStarted<MIN_HOLD;
  cancel.disabled=phase==="idle";
  save.disabled=phase!=="ready"||!video;
@@ -22,6 +24,7 @@ function render(){
 function stopTracks(){
  if(stream){for(const t of stream.getTracks())t.stop();stream=null;}
  preview.srcObject=null;
+ camera.replaceChildren(new Option("既定のカメラ",""));
 }
 function reset(message="撮影データを破棄しました"){
  epoch++;clearTimeout(timer);clearTimeout(holdTimer);timer=holdTimer=null;
@@ -31,19 +34,42 @@ function reset(message="撮影データを破棄しました"){
  status.textContent=message;render();
 }
 function armHold(){clearTimeout(holdTimer);stepStarted=performance.now();holdTimer=setTimeout(render,MIN_HOLD);render();}
-start.onclick=async()=>{
+function cameraError(error){
+ const messages={NotAllowedError:"カメラの権限が拒否されました。ブラウザのサイト設定を確認してください。",NotFoundError:"カメラが見つかりません。接続を確認してください。",NotReadableError:"カメラを使用できません。他のアプリを閉じて再試行してください。",OverconstrainedError:"選択したカメラを使用できません。既定のカメラで再試行してください。",AbortError:"カメラの開始が中断されました。"};
+ return messages[error?.name]||"カメラを開始できません。HTTPS、権限、ブラウザ対応を確認してください。";
+}
+async function refreshCameras(ticket,media){
+ try{
+   const devices=await navigator.mediaDevices.enumerateDevices();
+   if(ticket!==epoch||stream!==media||phase!=="preview")return;
+   const active=media.getVideoTracks()[0]?.getSettings().deviceId;
+   const options=[new Option("既定のカメラ","")];
+   const seen=new Set();
+   for(const d of devices){
+     if(d.kind!=="videoinput"||!d.deviceId||seen.has(d.deviceId))continue;
+     seen.add(d.deviceId);options.push(new Option(d.label||"カメラ "+seen.size,d.deviceId));
+   }
+   camera.replaceChildren(...options);
+   camera.value=seen.has(active)?active:"";
+   render();
+ }catch{/* Enumeration is optional; retain the working camera. */}
+}
+async function openCamera(deviceId=""){
  reset("カメラの許可を待っています");phase="starting";render();const ticket=epoch;
  try{
-   if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined")throw Error();
-   const media=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"user"},width:{ideal:640,max:1280},height:{ideal:480,max:1280},frameRate:{ideal:24,max:30}}});
+   if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined")throw Error("unsupported");
+   const media=await navigator.mediaDevices.getUserMedia({audio:false,video:{...(deviceId?{deviceId:{exact:deviceId}}:{facingMode:{ideal:"user"}}),width:{ideal:640,max:1280},height:{ideal:480,max:1280},frameRate:{ideal:24,max:30}}});
    if(ticket!==epoch){for(const t of media.getTracks())t.stop();return;}
    stream=media;
-   for(const t of stream.getVideoTracks())t.addEventListener("ended",()=>{if(ticket===epoch&&(phase==="preview"||phase==="recording"))reset("カメラ接続が終了したため破棄しました");});
+   for(const t of stream.getVideoTracks())t.addEventListener("ended",()=>{if(ticket===epoch&&(["starting","preview","recording"].includes(phase)))reset("カメラ接続が終了したため破棄しました");});
    preview.srcObject=media;await preview.play();
    if(ticket!==epoch)return;
    phase="preview";status.textContent="カメラ使用中・録画前";render();
- }catch{if(ticket===epoch)reset("カメラを開始できません。HTTPS、権限、ブラウザ対応を確認してください。");}
-};
+   void refreshCameras(ticket,media);
+ }catch(error){if(ticket===epoch)reset(cameraError(error));}
+}
+start.onclick=()=>openCamera();
+camera.onchange=()=>{if(phase==="preview")void openCamera(camera.value);};
 record.onclick=()=>{
  if(phase!=="preview"||!stream)return;
  const ticket=epoch;chunks=[];bytes=0;state=api.create();video=null;
