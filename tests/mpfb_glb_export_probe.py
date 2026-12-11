@@ -9,7 +9,19 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
-from local_glb_export import export_mesh, prepare, NAMES
+from local_glb_export import export_mesh, prepare, NAMES, CONTROLS
+from mpfb_starter import signed_weights
+profile=dict.fromkeys(CONTROLS,0)
+profile[CONTROLS[0]]=-.35
+weights=signed_weights(profile)
+assert weights[NAMES[0]]==.35 and weights[NAMES[1]]==0
+for invalid in (True, float('nan'), 1.1):
+    try:
+        signed_weights({**profile, CONTROLS[0]:invalid})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Invalid signed profile accepted')
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument("--output",type=Path,required=True)
 args=p.parse_args(sys.argv[sys.argv.index("--")+1:])
