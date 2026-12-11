@@ -28,6 +28,8 @@ Photo calibration, beauty knowledge, preference learning and 3D integration are 
 
 ## Documentation
 
+- [Generate a local editable MPFB starter GLB](docs/m10-mpfb-starter.md)
+
 - [Local prepared-mesh GLB export (experimental)](docs/m10-local-glb-export.md)
 
 - [Architecture and acceptance criteria](docs/architecture.md)
