@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'tests/mpfb_probe.py'
+      - 'tests/mpfb_inventory_probe.py'
+      - 'tools/mpfb_target_inventory.py'
       - '.github/workflows/mpfb-probe.yml'
       - 'tools/blender_shape_bridge.py'
   workflow_dispatch:
@@ -34,3 +36,5 @@ jobs:
           blender --background --online-mode --command extension install --sync --enable blender_org.mpfb
       - name: Probe synthetic neutral human and paired nose targets
         run: blender --background --offline-mode --disable-autoexec --python-exit-code 1 --python tests/mpfb_probe.py
+      - name: Inventory installed targets and lexical pairs
+        run: blender --background --offline-mode --disable-autoexec --python-exit-code 1 --python tests/mpfb_inventory_probe.py
