@@ -124,6 +124,17 @@ jobs:
           tmp="$RUNNER_TEMP/mpfb-camera"
           sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$tmp/detector-home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
             "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tests/synthetic_scan_pose.py" --renders "$tmp/renders" --model "$tmp/face_landmarker.task"
+      - name: Provision system FFmpeg for synthetic video fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! test -x /usr/bin/ffmpeg; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          /usr/bin/ffmpeg -version
+          /usr/bin/ffmpeg -hide_banner -encoders > "$RUNNER_TEMP/ffmpeg-encoders.txt"
+          grep -E '[[:space:]]libvpx[[:space:]]' "$RUNNER_TEMP/ffmpeg-encoders.txt"
       - name: Select representative surfaces from synthetic MP4 and WebM
         shell: bash
         run: |
