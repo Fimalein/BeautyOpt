@@ -167,6 +167,115 @@ jobs:
           s=replace(s,"      await pip.start();\n      pipCanvas.classList.add('live');","      await pip.start();\n      if(!pip.isRunning)throw new Error('Camera start cancelled');\n      pipCanvas.classList.add('live');")
           p.write_text(s)
           PY
+      - name: Add experimental local identity profile round trip
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          cat > src/beautyopt-profile.ts <<'TS'
+          import type {GnmModel} from './gnm.ts';
+          export const MAX_PROFILE_BYTES=16384;
+          export async function modelKey(model:GnmModel){
+            // Bind to both the model binary and ordered basis metadata.
+            const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',model.buffer)),b=>b.toString(16).padStart(2,'0')).join('');
+            return {sha256:hash,version:model.manifest.model.version,variant:model.manifest.model.variant,indices:Array.from(model.manifest.identity.indices),names:Array.from(model.manifest.identity.names)};
+          }
+          export type ModelKey=Awaited<ReturnType<typeof modelKey>>;
+          function validated(values:unknown,count:number):Float32Array{
+            if(!Array.isArray(values)||values.length!==count||!values.every(v=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=3))throw Error('Invalid identity coefficients');
+            return Float32Array.from(values);
+          }
+          export function serialize(key:ModelKey,identity:Float32Array):string{
+            const coefficients=Array.from(validated(Array.from(identity),key.indices.length));
+            return JSON.stringify({schema:'beautyopt.gnm.identity',version:1,model:key,coefficients});
+          }
+          export function parse(key:ModelKey,text:string):Float32Array{
+            if(new TextEncoder().encode(text).length>MAX_PROFILE_BYTES)throw Error('Profile too large');
+            const doc=JSON.parse(text);
+            if(!doc||doc.schema!=='beautyopt.gnm.identity'||doc.version!==1)throw Error('Unsupported profile format');
+            const m=doc.model;
+            if(!m||m.sha256!==key.sha256||m.version!==key.version||m.variant!==key.variant||JSON.stringify(m.indices)!==JSON.stringify(key.indices)||JSON.stringify(m.names)!==JSON.stringify(key.names))throw Error('Incompatible model assets');
+            return validated(doc.coefficients,key.indices.length);
+          }
+          TS
+          cat > src/beautyopt-profile.test.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import test from 'node:test';
+          import {parse,serialize,MAX_PROFILE_BYTES,type ModelKey} from './beautyopt-profile.ts';
+          const key:ModelKey={sha256:'a'.repeat(64),version:'3',variant:'head',indices:[0,1,2],names:['a','b','c']};
+          test('local profile keeps float32 values exactly',()=>{
+            const identity=Float32Array.from([0.123456789,-1.25,3]);
+            assert.deepEqual(parse(key,serialize(key,identity)),identity);
+          });
+          test('wrong assets, basis order and malformed coefficients are rejected',()=>{
+            const good=serialize(key,Float32Array.from([0,1,2]));
+            for(const edit of [(d:any)=>{d.model.sha256='b'.repeat(64)},(d:any)=>{d.model.indices.reverse()},(d:any)=>{d.model.names.reverse()},(d:any)=>{d.version=2},(d:any)=>{d.coefficients[1]='1'},(d:any)=>{d.coefficients[1]=4},(d:any)=>{d.coefficients.pop()},(d:any)=>{d.coefficients[1]=null}]){
+              const d=JSON.parse(good);edit(d);assert.throws(()=>parse(key,JSON.stringify(d)));
+            }
+            assert.throws(()=>parse(key,' '.repeat(MAX_PROFILE_BYTES+1)));
+            assert.throws(()=>serialize(key,Float32Array.from([0,NaN,0])));
+          });
+          TS
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("src/main.ts")
+          s=p.read_text()
+          def replace(old,new):
+              global s
+              if s.count(old)!=1:raise RuntimeError("Pinned source mismatch: "+old[:80])
+              s=s.replace(old,new)
+          replace("import { fitIdentity } from './fit.ts';","import { fitIdentity } from './fit.ts';\nimport {modelKey,serialize,parse,MAX_PROFILE_BYTES} from './beautyopt-profile.ts';")
+          # Range inputs round to step=.01; keep all coefficients exact when
+          # syncing the UI rather than dispatching input back into the model.
+          replace("    identityInputs.push(input);","    input.step = 'any';\n    identityInputs.push(input);")
+          replace("  fitButtons.append(drive);","""  fitButtons.append(drive);
+            const profileButtons=element('div','buttons');
+            panel.append(profileButtons);
+            const status=element('div',undefined,'Private face profile: local JSON only; no automatic storage.');
+            status.id='profile-status';
+            panel.append(status);
+            const save=element('button',undefined,'Save face profile');
+            const load=element('button',undefined,'Load face profile');
+            const file=element('input');
+            file.type='file';file.accept='.json,application/json';file.hidden=true;
+            profileButtons.append(save,load,file);
+            const key=modelKey(model);
+            function syncIdentity(){
+              identityInputs.forEach((input,i)=>{
+                input.value=String(state.identity[i]);
+                const readout=input.nextElementSibling;
+                if(readout)readout.textContent=state.identity[i].toFixed(2);
+              });
+              retargeter.setIdentity(state.identity);
+              invalidate();
+            }
+            save.addEventListener('click',async()=>{
+              const snapshot=Float32Array.from(state.identity);
+              try{
+                const data=serialize(await key,snapshot);
+                const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));
+                const a=document.createElement('a');a.href=url;a.download='beautyopt-face-profile.json';
+                a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+                status.textContent='Private face profile prepared. Keep it local.';
+              }catch(error){status.textContent='Profile export failed: '+String(error);}
+            });
+            load.addEventListener('click',()=>file.click());
+            file.addEventListener('change',async()=>{
+              const selected=file.files?.[0];file.value='';
+              if(!selected)return;
+              try{
+                if(selected.size>MAX_PROFILE_BYTES)throw Error('Profile too large');
+                const identity=parse(await key,await selected.text());
+                if(driving)stopDriving();
+                pip.stop();
+                state.identity.set(identity);
+                state.expression.fill(0);state.rotations.fill(0);state.correctives.fill(0);state.translation.fill(0);
+                syncIdentity();
+                status.textContent='Private face profile loaded.';
+              }catch(error){status.textContent='Profile import rejected: '+String(error);}
+            });""")
+          p.write_text(s)
+          PY
       - name: Locked JS dependencies, upstream tests and static build
         shell: bash
         run: |
