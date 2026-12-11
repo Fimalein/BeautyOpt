@@ -1,0 +1,23 @@
+{
+  "repository": "VGCLUB/facefit-mpfb",
+  "commit": "fcf139a8ea901b45cfe5af1d3f8a5d235a000e4c",
+  "scope": "reviewed-file-subset-not-runtime-approval",
+  "files": {
+    "LICENSE": "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7",
+    "requirements.txt": "7fed076cd7a8b67bab030b92f6e7a3e468f29ee2",
+    "README.md": "371f91002da821b301a71217e4a3dc7229319e79",
+    "scripts/download_models.sh": "80cb1fca99844717c70bb9d895355e48c3d1434f",
+    "scripts/run_blender_headless.sh": "8aaf1f1b542576eb697fa3ec91824917283d5285",
+    "scripts/blender_headless_server.py": "47e29200fbe9c2d01a26658b56a16573e7a36178",
+    "scripts/e2e_test.py": "3210406c6985894c7353b329ecf8f510ecda59e1",
+    "blender_addon/facefit_bridge/__init__.py": "9cf86ad3d8b88009fc1cc5cc3564d5658a104505",
+    "blender_addon/facefit_bridge/server.py": "7e0e4d82043e82293bc8b66fac5922b3de500836",
+    "blender_addon/facefit_bridge/core.py": "5d89ad95766f838f60454922bc9d657c0a29d844",
+    "facefit/client.py": "e4ea7f401f994ac31c59298cd121473da1448ae8",
+    "facefit/session.py": "e63a8aaa1322df212726ac9cb2dd66b97ad5c9a1",
+    "facefit/fit.py": "e868c85d53155c9779e687bb7c327d42de2b0357",
+    "facefit/landmarks.py": "2cec73ec16ef652ceae5efa40b4129a64bb3f4b2",
+    "facefit/mcp_server.py": "b9698c2915b90f120e19f16c97da16fdfe854f1c",
+    "data/mp_to_mpfb.json": "5db8c905ff9205bdb7bc80c0f5952741cdfa2b2c"
+  }
+}
