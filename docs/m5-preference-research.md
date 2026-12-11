@@ -4,7 +4,9 @@ A single experiment freezes the current identity, base palette, hair and makeup;
 
 Evaluation: synthetic ordering, swapped sides, ties/skips, disconnected observations and invalid input; real preference reliability and test-retest consistency remain unknown. Compare later to random query, balanced exhaustive baseline and adaptive selection at equal budget. Use held-out comparisons, log loss, ranking recovery (synthetic only), repeat consistency and user burden; avoid claiming utility recovery from prediction alone. Context, renderer version and uncertainty must be retained.
 
-## Research queue (screened abstracts/project pages; not full-text systematic review)
+## Historical research queue (candidate references; verification status varies)
+
+Do not treat this list as a verified bibliography or evidence of adoption. Stable-Makeup's SIGGRAPH 2025 presentation and author repository, MagicMakeup's project page, MakeupMirror's author page and RnV's arXiv record were located in the 2026-12-11 follow-up; the other entries, publication-status details and license assertions remain pending independent verification. See [M9 transfer evaluation](m9-transfer-evaluation.md) for a screened transfer-method shortlist and explicit adoption gate. No method is approved by this queue.
 
 - SIGGRAPH 2025 StableMakeup, https://doi.org/10.1145/3721238.3730702 — identity-preserving diffusion makeup transfer. Compare to SVG/MPFB, audit code, weights and dataset separately.
 - ECCV 2026 MagicMakeup, https://vivocameraresearch.github.io/magicmakeup/ — region-controlled editing. Model license acceptance required per repository; do not download or integrate without review. Test untouched regions, identity, skin-tone consistency, latency.
