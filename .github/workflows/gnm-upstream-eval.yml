@@ -69,6 +69,77 @@ jobs:
           test -s dist/assets/gnm_head.bin
           test -s dist/assets/face_landmarker.task
           du -sh dist
+      - name: Independent synthetic identity stress benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          cat > src/beautyopt-stress.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          import {GnmModel, type Manifest} from './gnm.ts';
+          import {fitIdentity, applySimilarity, type Landmark} from './fit.ts';
+          const manifest = JSON.parse(await readFile('public/assets/gnm_head.json','utf8')) as Manifest;
+          const data = await readFile('public/assets/gnm_head.bin');
+          const model = new GnmModel(manifest,data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength) as ArrayBuffer);
+          const corr = model.correspondence!;
+          const stride = model.vertexCount*3, aspect=1280/720;
+          const zero = new Float32Array(model.expressionDim);
+          let seed=20261211;
+          function uniform(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return (seed+0.5)/4294967296;}
+          function normal(){return Math.sqrt(-2*Math.log(uniform()))*Math.cos(2*Math.PI*uniform());}
+          const held=Array.from(new Set(Array.from(corr.vertices).filter((_,i)=>!corr.rigid[i])));
+          assert.ok(held.length>0);
+          function frame(truth:Float32Array,yaw:number,noise:number,depthScale:number):Landmark[]{
+            const pts=new Float64Array(corr.landmarks.length*3);
+            for(let i=0;i<corr.landmarks.length;i++)for(let a=0;a<3;a++){
+              let v=corr.reference[3*i+a];
+              for(let k=0;k<model.identityDim;k++)v+=truth[k]*model.identityBasis[k*stride+3*corr.vertices[i]+a];
+              pts[3*i+a]=v;
+            }
+            const c=Math.cos(yaw*Math.PI/180),q=Math.sin(yaw*Math.PI/180);
+            const placed=applySimilarity(pts,{scale:2.8,rotation:Float64Array.from([c,0,q,0,1,0,-q,0,c]),translation:Float64Array.from([aspect/2,-0.5,0])},new Float64Array(pts.length));
+            const out:Landmark[]=Array.from({length:Math.max(...corr.landmarks)+1},()=>({x:0,y:0,z:0}));
+            for(let i=0;i<corr.landmarks.length;i++)out[corr.landmarks[i]]={
+              x:placed[3*i]/aspect+noise*normal()/1280,
+              y:-placed[3*i+1]+noise*normal()/720,
+              z:-placed[3*i+2]*depthScale/aspect+noise*4*normal()/1280,
+            };
+            return out;
+          }
+          function average(fits:Float32Array[]){return Float32Array.from({length:model.identityDim},(_,k)=>fits.reduce((s,f)=>s+f[k],0)/fits.length);}
+          function metrics(truth:Float32Array,estimate:Float32Array){
+            const a=Float32Array.from(model.bindPose(truth,zero)),b=model.bindPose(estimate,zero);
+            let sum=0,worst=0,h=0;
+            for(let i=0;i<model.vertexCount;i++){
+              const d=Math.hypot(a[3*i]-b[3*i],a[3*i+1]-b[3*i+1],a[3*i+2]-b[3*i+2])*1000;
+              sum+=d*d;worst=Math.max(worst,d);
+            }
+            for(const i of held)h+=1e6*((a[3*i]-b[3*i])**2+(a[3*i+1]-b[3*i+1])**2+(a[3*i+2]-b[3*i+2])**2);
+            const result={meshRms:Math.sqrt(sum/model.vertexCount),max:worst,nonRigidRms:Math.sqrt(h/held.length)};
+            assert.ok(Object.values(result).every(Number.isFinite));return result;
+          }
+          // Fixed held-out synthetic identities. No parameter tuning or claim of
+          // independent real-face data; generator shares the GNM basis and mapping.
+          const truths=Array.from({length:16},()=>Float32Array.from({length:model.identityDim},(_,k)=>k<40?Math.max(-2,Math.min(2,normal())):0));
+          for(const condition of [{name:'exact',noise:0,depthScale:1},{name:'jitter',noise:2,depthScale:1},{name:'jitter_depth_bias',noise:2,depthScale:0.85}]){
+            const rows=[];
+            for(let id=0;id<truths.length;id++){
+              const truth=truths[id];
+              const solve=(yaw:number)=>fitIdentity(model,frame(truth,yaw,condition.noise,condition.depthScale),aspect).identity;
+              const front=solve(0);
+              const repeated=average([front,...Array.from({length:4},()=>solve(0))]);
+              const varied=average([front,...[-35,-20,20,35].map(solve)]);
+              const row={id,template:metrics(truth,new Float32Array(model.identityDim)),single:metrics(truth,front),repeatedFront:metrics(truth,repeated),multiYawAverage:metrics(truth,varied)};
+              rows.push(row);
+              console.log('GNM_STRESS_CASE '+JSON.stringify({condition:condition.name,...row}));
+            }
+            const summary=Object.fromEntries(['template','single','repeatedFront','multiYawAverage'].map(method=>[method,Object.fromEntries(['meshRms','max','nonRigidRms'].map(metric=>[metric,rows.reduce((s,r)=>s+r[method][metric],0)/rows.length]))]));
+            console.log('GNM_STRESS_SUMMARY '+JSON.stringify({condition:condition.name,n:rows.length,summary}));
+          }
+          TS
+          node src/beautyopt-stress.ts
+          rm src/beautyopt-stress.ts
       - name: Offline-runtime browser smoke (synthetic camera)
         shell: bash
         run: |
