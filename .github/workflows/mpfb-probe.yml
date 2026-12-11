@@ -5,6 +5,7 @@ on:
       - 'tests/mpfb_probe.py'
       - 'tests/mpfb_inventory_probe.py'
       - 'tests/mpfb_deformation_sweep.py'
+      - 'tests/mpfb_interaction_probe.py'
       - 'tools/mpfb_target_inventory.py'
       - '.github/workflows/mpfb-probe.yml'
       - 'tools/blender_shape_bridge.py'
@@ -41,3 +42,5 @@ jobs:
         run: blender --background --offline-mode --disable-autoexec --python-exit-code 1 --python tests/mpfb_inventory_probe.py
       - name: Sweep observed face-related deformation pairs
         run: blender --background --offline-mode --disable-autoexec --python-exit-code 1 --python tests/mpfb_deformation_sweep.py
+      - name: Measure simultaneous morphs and full-mesh inverse conditioning
+        run: blender --background --offline-mode --disable-autoexec --python-exit-code 1 --python tests/mpfb_interaction_probe.py
