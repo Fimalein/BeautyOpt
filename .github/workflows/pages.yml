@@ -28,6 +28,7 @@ jobs:
           mkdir -p _site
           cp app/index.html app/model.js app/hair.js app/makeup.js app/measurements.js app/inverse-fit.js app/photo-targets.js app/renderer.js app/editor.js app/reference.js app/knowledge.js app/knowledge-ui.js app/preference.js app/preference-ui.js app/trend.js app/trend-ui.js app/trend-taxonomy.js app/trend-taxonomy-ui.js app/relative-trend.js app/relative-trend-ui.js app/trend-import.js app/trend-import-ui.js app/kernel-preference.js app/style-tradeoffs.js app/style-tradeoffs-ui.js app/render-audit.html app/render-audit.js app/render-audit-ui.js _site/
           cp app/viewer3d.html app/viewer3d.js app/glb-local.js app/morph-controls.js _site/
+          cp app/scan.html app/scan-guide.js app/scan-capture.js _site/
           bash tools/stage_three.sh _site
           touch _site/.nojekyll
       - uses: actions/upload-pages-artifact@v3
