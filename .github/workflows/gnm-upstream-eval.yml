@@ -370,6 +370,12 @@ jobs:
                       page.get_by_role("button", name="Stop camera", exact=True).click()
                       expect(page.get_by_role("button", name="Start camera", exact=True)).to_be_visible()
                       assert page.evaluate("window.capturedTracks.every(t=>t.readyState==='ended')")
+                      if viewport["width"] == 1280:
+                          page.get_by_role("button", name="Start camera", exact=True).click()
+                          expect(page.get_by_role("button", name="Stop camera", exact=True)).to_be_visible(timeout=60000)
+                          page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+                          expect(page.get_by_role("button", name="Start camera", exact=True)).to_be_visible()
+                          assert page.evaluate("window.capturedTracks.every(t=>t.readyState==='ended')")
                       assert not errors, errors
                       blocked=page.evaluate("window.cspBlocks")
                       assert all(e["directive"]=="connect-src" and e["uri"] in ("https://odml.pa.googleapis.com", "https://odml.pa.googleapis.com/v1/log") for e in blocked),blocked
@@ -396,6 +402,45 @@ jobs:
           import {FaceLandmarker, FilesetResolver} from '@mediapipe/tasks-vision';
           import {loadGnmModel} from './gnm.ts';
           import {fitIdentity, type Landmark} from './fit.ts';
+          import {FacePip} from './pip.ts';
+          import {FaceTracker, type FaceFrame} from './tracking.ts';
+          async function lifecycleProbe(){
+            const source=document.createElement('canvas');source.width=320;source.height=240;
+            const ctx=source.getContext('2d')!;
+            let tick=0;
+            const timer=setInterval(()=>{ctx.fillStyle=tick++%2?'#888':'#999';ctx.fillRect(0,0,320,240);},40);
+            const originalCreate=FaceTracker.create, originalMedia=navigator.mediaDevices.getUserMedia,originalPlay=HTMLMediaElement.prototype.play;
+            let detected=true, calls=0, closed=0, tracks:MediaStreamTrack[]=[];
+            const mock:FaceFrame={landmarks:Array.from({length:478},()=>({x:0.5,y:0.5,z:0,visibility:1})),blendshapes:new Map(),transform:null,gaze:null};
+            FaceTracker.create=async()=>({detect:()=>{calls++;return detected?mock:null;},close:()=>{closed++;}} as unknown as FaceTracker);
+            const make=()=>{const stream=source.captureStream(25);tracks.push(...stream.getTracks());return stream;};
+            navigator.mediaDevices.getUserMedia=async()=>make();
+            const pip=new FacePip(document.createElement('canvas'),{size:160});
+            const check=(ok:unknown,label:string)=>{if(!ok)throw Error('lifecycle: '+label);};
+            const until=async(fn:()=>boolean,label:string)=>{const start=performance.now();while(!fn()){if(performance.now()-start>8000)throw Error('timeout: '+label);await new Promise(r=>setTimeout(r,25));}};
+            try{
+              await pip.start();await until(()=>pip.latest!==null,'first face');
+              detected=false;const previous=calls;
+              await until(()=>calls>previous&&pip.latest===null,'face disappeared');
+              pip.stop();check(tracks.every(t=>t.readyState==='ended'),'stop tracks');
+              check(pip.latest===null,'stop clears face');
+              const before=closed;
+              HTMLMediaElement.prototype.play=async()=>{throw Error('synthetic play failure');};
+              let failed=false;try{await pip.start();}catch{failed=true;}
+              check(failed&&!pip.isRunning&&tracks.every(t=>t.readyState==='ended')&&closed>before,'play rejection cleans resources');
+              HTMLMediaElement.prototype.play=originalPlay;
+              let release:((stream:MediaStream)=>void)|undefined;
+              navigator.mediaDevices.getUserMedia=()=>new Promise<MediaStream>(resolve=>{release=resolve;});
+              const pending=pip.start().then(()=>false,()=>true);
+              await until(()=>!!release,'pending permission');
+              pip.stop();release!(make());check(await pending,'cancel rejects delayed start');
+              check(!pip.isRunning&&pip.latest===null&&tracks.every(t=>t.readyState==='ended'),'late stream disposed');
+              return {staleFaceCleared:true,playFailureReleased:true,latePermissionReleased:true};
+            }finally{
+              pip.stop();tracks.forEach(t=>t.stop());clearInterval(timer);
+              FaceTracker.create=originalCreate;navigator.mediaDevices.getUserMedia=originalMedia;HTMLMediaElement.prototype.play=originalPlay;
+            }
+          }
           async function run(){
             const model=await loadGnmModel('assets');
             const corr=model.correspondence!;
@@ -455,7 +500,7 @@ jobs:
             detector.close();geometry.dispose();materials.forEach(m=>m.dispose());renderer.dispose();
             return results;
           }
-          (window as any).probe=run().then(results=>({results}),error=>({error:String(error)}));
+          (window as any).probe=run().then(async results=>({results,lifecycle:await lifecycleProbe()})).catch(error=>({error:String(error)}));
           TS
           # Use the upstream Vite build and local assets; the temporary page
           # is never published. Keep the original viewer/tracker inputs.
@@ -499,6 +544,8 @@ jobs:
                   print("GNM_RENDER_CSP_BLOCKED "+json.dumps(blocked))
                   assert not external,external
                   assert len(report["results"])==3,report
+                  assert all(report["lifecycle"].values()),report
+                  print("GNM_CAMERA_LIFECYCLE "+json.dumps(report["lifecycle"]))
                   for row in report["results"]:
                       print("GNM_RENDER_CASE "+json.dumps(row,allow_nan=False))
                   detected=sum(r["detected"] for r in report["results"])
