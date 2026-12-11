@@ -4,6 +4,8 @@ on:
     paths:
       - 'tests/synthetic_landmarker_probe.py'
       - 'tests/synthetic_face_surface.py'
+      - 'tests/synthetic_scan_pose.py'
+      - 'tools/scan_pose.py'
       - 'tools/local_photo_surface.py'
       - 'tools/decoded_mesh_glb.py'
       - 'tests/mpfb_camera_audit.py'
@@ -113,6 +115,13 @@ jobs:
             "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tools/local_photo_surface.py" --image "$tmp/renders/neutral_0.png" --model "$tmp/face_landmarker.task" --output private/ci-trimesh-photo.glb
           node -e 'const fs=require("fs"); const b=fs.readFileSync("private/ci-trimesh-photo.glb"); require("./app/glb-local.js").validate(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)); console.log("TRIMESH_PHOTO_GLB: viewer input gate passed")'
           "$tmp/venv/bin/python" -c 'import numpy as np,trimesh; ref=np.load("'"$tmp"'/surface.npz",allow_pickle=False); m=trimesh.load("private/ci-trimesh-photo.glb",force="mesh",process=False); assert m.vertices.shape==(468,3); assert np.allclose(m.vertices,ref["vertices"],atol=1e-7,rtol=0); assert np.array_equal(m.faces,ref["faces"]); print("TRIMESH_PHOTO_GLB: vertices and triangle indices preserved")'
+      - name: Check relative head direction from real pose matrices
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/mpfb-camera"
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$tmp/detector-home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+            "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tests/synthetic_scan_pose.py" --renders "$tmp/renders" --model "$tmp/face_landmarker.task"
       - name: Remove temporary images and model
         if: always()
         run: rm -rf "$RUNNER_TEMP/mpfb-camera" private/ci-synthetic-face-surface.glb private/ci-local-photo.glb private/ci-trimesh-photo.glb
