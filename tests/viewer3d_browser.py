@@ -7,7 +7,7 @@ import struct
 import subprocess
 import tempfile
 import threading
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
 def make_glb():
@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
             page.on("pageerror",lambda e:errors.append(str(e)))
             page.on("request",lambda r:external.append(r.url) if not r.url.startswith((base+"/","blob:","data:")) else None)
             page.goto(base+"/viewer3d.html")
-            page.wait_for_function("document.querySelector('#viewer-status').textContent.includes('合成サンプル')")
+            expect(page.locator("#viewer-status")).to_contain_text("合成サンプル", timeout=15000)
             slider=page.locator("#morphs input")
             assert slider.count()==1
             slider.fill("0.75")
@@ -47,9 +47,9 @@ with tempfile.TemporaryDirectory() as tmp:
             assert page.locator("#morphs output").inner_text()=="0.00"
             page.click("#side")
             page.locator("#local-file").set_input_files({"name":"triangle.glb","mimeType":"model/gltf-binary","buffer":make_glb()})
-            page.wait_for_function("document.querySelector('#viewer-status').textContent.includes('ローカルGLB')")
+            expect(page.locator("#viewer-status")).to_contain_text("ローカルGLB", timeout=15000)
             page.locator("#local-file").set_input_files({"name":"bad.glb","mimeType":"model/gltf-binary","buffer":b"bad"})
-            page.wait_for_function("document.querySelector('#viewer-status').textContent.includes('読み込み失敗')")
+            expect(page.locator("#viewer-status")).to_contain_text("読み込み失敗", timeout=15000)
             page.click("#clear")
             assert page.locator("#viewer-status").inner_text()=="モデル未選択"
             assert not errors,errors
