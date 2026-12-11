@@ -32,6 +32,7 @@ jobs:
       - run: python -m pip install playwright==1.56.0
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser_smoke.py
+      - run: python tests/viewer3d_browser.py
       - run: python tests/render_audit_browser.py
         env:
           RENDER_AUDIT_OUT: ${{ runner.temp }}/render-audit

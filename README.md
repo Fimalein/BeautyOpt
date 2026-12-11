@@ -8,13 +8,13 @@ Create an editable personal appearance model instead of relying on repeated AI p
 
 ## Status
 
-Early schematic prototype: M1 face editor and the first M2 hairstyle increment are merged. Node and Chromium smoke tests passed for both implementation PRs. Manual visual-quality review and makeup/A/B features remain pending.
+Public 2D schematic prototype: adjustable face geometry, hair and makeup, local photo reference, A/B comparison, preference experiments and provisional trend analysis. 3D viewer is experimental; no integrated face reconstruction or anatomical validation.
 
 ## Try locally
 
 Download the repository as ZIP, extract it, and open `app/index.html` in Chromium/Chrome/Edge. No dependencies or paid API are needed. Or run `python -m http.server 8000` at the repository root and open `http://127.0.0.1:8000/app/`.
 
-For a public demo, enable GitHub Pages with **GitHub Actions** as the source and manually run **Publish BeautyOpt demo** from the Actions tab (main branch). The workflow packages only the five explicitly allowed app files, not user data or the repository root. Deployment is not yet verified.
+Public demo: https://fimalein.github.io/BeautyOpt/ (initial deployment succeeded in Actions run 48718902728). Pages stages explicit public app files only. The experimental 3D viewer requires the staged Three.js runtime; to try locally use a separate output folder with the three viewer files and run `bash tools/stage_three.sh <output-dir>`, then serve that folder over localhost. No models or photos are included.
 
 ## First milestone
 
