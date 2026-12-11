@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as tmp:
             page.locator("#local-file").set_input_files({"name":"triangle.glb","mimeType":"model/gltf-binary","buffer":make_glb()})
             expect(page.locator("#viewer-status")).to_contain_text("ローカルGLB", timeout=15000)
             expect(page.locator("#morphs label")).to_contain_text("synthetic-height")
-            page.locator("#morphs input").fill("0.60")
+            page.locator("#morphs input").fill("0.6")
             expect(page.locator("#morphs output")).to_have_text("0.60")
             page.click("#reset-morphs")
             expect(page.locator("#morphs output")).to_have_text("0.00")
