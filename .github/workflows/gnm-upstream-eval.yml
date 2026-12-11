@@ -274,6 +274,15 @@ jobs:
                 status.textContent='Private face profile loaded.';
               }catch(error){status.textContent='Profile import rejected: '+String(error);}
             });""")
+          # Upstream stopDriving resets every slider, including identity.
+          # Preserve the fitted identity and keep retargeter in sync.
+          start=s.index("  const stopDriving = () => {")
+          end=s.index("  drive.addEventListener",start)
+          block=s[start:end]
+          old="    for (const slider of sliders) {"
+          if block.count(old)!=1:raise RuntimeError("Unexpected stopDriving implementation")
+          block=block.replace(old,old+"\n      if(identityInputs.includes(slider.input))continue;")
+          s=s[:start]+block+s[end:]
           p.write_text(s)
           PY
       - name: Locked JS dependencies, upstream tests and static build
@@ -464,6 +473,31 @@ jobs:
                       expect(page.locator("#status")).to_contain_text("64 identity", timeout=60000)
                       expect(page.locator("#cost")).to_contain_text("gpu dispatch", timeout=30000)
                       assert page.evaluate("window.cameraCalls") == 0
+                      # Round trip all 64 coefficients, including those not
+                      # exposed as sliders, without requiring camera access.
+                      import json
+                      page.get_by_role("button",name="Random identity",exact=True).click()
+                      with page.expect_download() as download:
+                          page.get_by_role("button",name="Save face profile",exact=True).click()
+                      profile=json.loads(download.value.path().read_text())
+                      assert len(profile["coefficients"])==64
+                      assert any(abs(v)>0 for v in profile["coefficients"][8:])
+                      page.get_by_role("button",name="Reset",exact=True).click()
+                      file=page.locator('input[type="file"]')
+                      file.set_input_files({"name":"test.json","mimeType":"application/json","buffer":json.dumps(profile).encode()})
+                      expect(page.locator("#profile-status")).to_have_text("Private face profile loaded.")
+                      with page.expect_download() as second:
+                          page.get_by_role("button",name="Save face profile",exact=True).click()
+                      assert json.loads(second.value.path().read_text())==profile
+                      bad=json.loads(json.dumps(profile))
+                      bad["model"]["sha256"]="0"*64
+                      file.set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+                      expect(page.locator("#profile-status")).to_contain_text("Profile import rejected")
+                      with page.expect_download() as third:
+                          page.get_by_role("button",name="Save face profile",exact=True).click()
+                      assert json.loads(third.value.path().read_text())==profile
+                      assert page.evaluate("window.cameraCalls") == 0
+                      print("GNM_PROFILE_ROUNDTRIP",viewport,"64 coefficients preserved; incompatible model rejected")
                       page.get_by_role("button", name="Start camera", exact=True).click()
                       expect(page.get_by_role("button", name="Stop camera", exact=True)).to_be_visible(timeout=60000)
                       assert page.evaluate("window.capturedTracks.some(t=>t.kind==='video'&&t.readyState==='live')")
