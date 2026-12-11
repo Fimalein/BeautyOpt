@@ -12,6 +12,8 @@ on:
       - 'tools/blender_shape_bridge.py'
       - 'tools/local_glb_export.py'
       - 'tools/mpfb_starter.py'
+      - 'tools/decoded_mesh_glb.py'
+      - 'tests/decoded_mesh_glb_probe.py'
       - '.github/workflows/mpfb-glb.yml'
   workflow_dispatch:
 permissions:
@@ -45,6 +47,8 @@ jobs:
         run: |
           set -euo pipefail
           blender --background --offline-mode --disable-autoexec --python-exit-code 1 --python tests/mpfb_glb_export_probe.py -- --output "$RUNNER_TEMP/synthetic-mpfb.glb"
+      - name: Verify generic decoded geometry export
+        run: blender --background --offline-mode --disable-autoexec --python-exit-code 1 --python tests/decoded_mesh_glb_probe.py
       - name: Generate starter GLB using local CLI
         shell: bash
         run: |
