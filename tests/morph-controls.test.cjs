@@ -18,3 +18,12 @@ test("fallback for incomplete, ambiguous or simultaneously active pairs",()=>{
  assert.equal(controls({...dict,noseWidth_positive:0},w).length,11);
  assert.equal(controls({noseWidth_negative:0,noseWidth_positive:1},w).length,2);
 });
+
+test("signed profile JSON validates exactly six numeric keys",()=>{
+ const {validateProfile,isSignedProfile}=require("../app/morph-controls.js");
+ const p=Object.fromEntries(names.map((n,i)=>[n,(i-3)/4]));
+ assert.deepEqual(validateProfile(p),p);
+ assert.equal(isSignedProfile(controls(dict,Array(12).fill(0))),true);
+ assert.equal(isSignedProfile(controls({foo:0},[0])),false);
+ for(const bad of [null,[],{...p,extra:1},{...p,noseWidth:"0"},{...p,noseWidth:true},{...p,noseWidth:NaN},{...p,noseWidth:1.1},{}])assert.throws(()=>validateProfile(bad));
+});
