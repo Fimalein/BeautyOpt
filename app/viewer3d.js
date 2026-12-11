@@ -19,7 +19,10 @@ controls.addEventListener('change',draw);
 new ResizeObserver(()=>{const w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();draw();}).observe(stage);
 function view(x,z){camera.near=Math.max(radius/1000,.0001);camera.far=radius*100+1;camera.updateProjectionMatrix();camera.position.copy(center).add(new THREE.Vector3(x,0,z).multiplyScalar(radius*3.6));controls.target.copy(center);controls.minDistance=radius*.2;controls.maxDistance=radius*20;controls.update();draw();}
 function dispose(o){const geometry=new Set(),materials=new Set(),textures=new Set(),bitmaps=new Set();o.traverse(n=>{if(n.geometry)geometry.add(n.geometry);if(n.skeleton)n.skeleton.dispose();for(const m of Array.isArray(n.material)?n.material:n.material?[n.material]:[]){materials.add(m);for(const v of Object.values(m))if(v?.isTexture)textures.add(v);}});for(const g of geometry)g.dispose();for(const t of textures){if(typeof ImageBitmap!=='undefined'&&t.image instanceof ImageBitmap)bitmaps.add(t.image);t.dispose();}for(const b of bitmaps)b.close();for(const m of materials)m.dispose();}
-function remove(){if(model){scene.remove(model);dispose(model);model=null;}entries=[];morphs.replaceChildren();draw();}
+const profileSave=$('profile-save'),profileFile=$('profile-file'),profileStatus=$('profile-status');
+function profileAvailable(){return !busy&&globalThis.BeautyOptMorphControls.isSignedProfile(entries.map(e=>e.control))&&entries.every(e=>e.n===entries[0].n);}
+function syncProfile(){const enabled=profileAvailable();profileSave.disabled=!enabled;profileFile.disabled=!enabled;}
+function remove(){if(model){scene.remove(model);dispose(model);model=null;}entries=[];morphs.replaceChildren();profileStatus.textContent='';syncProfile();draw();}
 function install(o,label){
   o.updateMatrixWorld(true);
   const box=new THREE.Box3().setFromObject(o), size=box.getSize(new THREE.Vector3());
@@ -36,7 +39,7 @@ function install(o,label){
     label.append(title,input,out);morphs.append(label);entries.push({n,control,initial,input,out});
   }});
   if(!entries.length)morphs.textContent='操作可能なモーフターゲットはありません。';
-  view(0,1);status.textContent=label+' — '+entries.length+'項目の形状変更（最大128）';
+  syncProfile();view(0,1);status.textContent=label+' — '+entries.length+'項目の形状変更（最大128）';
 }
 function demo(){
   if(busy)return;
@@ -51,7 +54,7 @@ $('demo').onclick=demo;$('clear').onclick=()=>{if(!busy){remove();status.textCon
 $('front').onclick=()=>view(0,1);$('side').onclick=()=>view(1,0);$('reset-view').onclick=()=>view(0,1);
 $('reset-morphs').onclick=()=>{for(const e of entries){globalThis.BeautyOptMorphControls.apply(e.n.morphTargetInfluences,e.control,e.initial);e.input.value=String(e.initial);e.out.textContent=e.initial.toFixed(2);}draw();};
 file.addEventListener('change',async()=>{const f=file.files?.[0];file.value='';if(!f||busy)return;
-  busy=true;file.disabled=true;status.textContent='読み込み中…';let next;
+  busy=true;file.disabled=true;syncProfile();status.textContent='読み込み中…';let next;
   try{
     if(f.size>40*1024*1024)throw Error('40MB以下にしてください');
     const bytes=await f.arrayBuffer();globalThis.BeautyOptGLB.validate(bytes);
@@ -59,6 +62,34 @@ file.addEventListener('change',async()=>{const f=file.files?.[0];file.value='';i
     const gltf=await new GLTFLoader(manager).parseAsync(bytes,'');
     next=gltf.scene;install(next,'ローカルGLB');next=null;
   }catch(e){if(next&&next!==model)dispose(next);status.textContent='読み込み失敗: '+String(e.message||e);}
-  finally{busy=false;file.disabled=false;}
+  finally{busy=false;file.disabled=false;syncProfile();}
+});
+profileSave.onclick=()=>{
+  if(!profileAvailable())return;
+  const p=globalThis.BeautyOptMorphControls.validateProfile(Object.fromEntries(entries.map(e=>{
+    const [neg,pos]=e.control.indices,w=e.n.morphTargetInfluences;
+    return [e.control.name,w[pos]-w[neg]];
+  })));
+  const url=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)+"\n"],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='beautyopt-signed-profile.json';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+  profileStatus.textContent='形状プロファイルを保存する操作を開始しました。個人データとして保管してください。';
+};
+profileFile.addEventListener('change',async()=>{
+  const f=profileFile.files?.[0];profileFile.value='';
+  if(!f||!profileAvailable())return;
+  const current=entries;
+  try{
+    if(f.size>65536)throw Error('JSONは64KB以下にしてください');
+    const profile=globalThis.BeautyOptMorphControls.validateProfile(JSON.parse(await f.text()));
+    if(current!==entries||!profileAvailable())throw Error('モデルが変更されました');
+    // All keys and values are validated before changing any morph.
+    for(const e of current){
+      const v=profile[e.control.name];
+      globalThis.BeautyOptMorphControls.apply(e.n.morphTargetInfluences,e.control,v);
+      e.input.value=String(v);e.out.textContent=v.toFixed(2);
+    }
+    draw();profileStatus.textContent='形状プロファイルを適用しました。';
+  }catch(e){profileStatus.textContent='適用失敗: '+String(e.message||e);}
 });
 demo();
