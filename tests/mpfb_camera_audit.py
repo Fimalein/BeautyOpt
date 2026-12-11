@@ -16,6 +16,7 @@ ROOT=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument("--correspondences",type=Path,required=True)
 p.add_argument("--output",type=Path,required=True)
+p.add_argument("--fit-fixture",type=Path,help="Temporary synthetic geometry/projection only")
 args=p.parse_args(sys.argv[sys.argv.index("--")+1:])
 raw=args.correspondences.read_bytes()
 assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()=="5db8c905ff9205bdb7bc80c0f5952741cdfa2b2c"
@@ -81,6 +82,7 @@ for name,offset,power in [("Key",(-2,-3,3),200),("Fill",(2,-2,1),100)]:
     light.rotation_euler=(center-light.location).to_track_quat("-Z","Y").to_euler()
 
 rows=[]
+fit_cases=[]
 cases=[("neutral",np.zeros(6)),("mixed",np.array([.3,-.4,.5,-.2,.6,-.35]))]
 for case,truth in cases:
     w=np.column_stack([np.maximum(-truth,0),np.maximum(truth,0)]).ravel()
@@ -103,9 +105,12 @@ for case,truth in cases:
         forward=(center-camera.location).normalized()
         in_frame=visible=occluded=miss=0
         tol=span*.005
+        projections=[]; visibility=[]
         for i in vids:
             point=world[i]
             ndc=world_to_camera_view(scene,camera,point)
+            projections.append([float(ndc.x*512),float((1-ndc.y)*512)])
+            visibility.append(False)
             if not (0<=ndc.x<=1 and 0<=ndc.y<=1 and camera_data.clip_start<=ndc.z<=camera_data.clip_end):
                 continue
             in_frame+=1
@@ -117,9 +122,12 @@ for case,truth in cases:
                 miss+=1
             elif abs(depth-distance)<=tol:
                 visible+=1
+                visibility[-1]=True
             else:
                 occluded+=1
         assert visible+occluded+miss==in_frame
+        if yaw==0 and args.fit_fixture:
+            fit_cases.append({"case":case,"truth":truth.tolist(),"pixels":projections,"visible":visibility})
         path=args.output/(case+"_"+str(yaw)+".png")
         scene.render.filepath=str(path)
         bpy.ops.render.render(write_still=True)
@@ -138,3 +146,13 @@ assert np.max(np.abs(g["sample"](np.zeros(12))))<1e-6
 print("MPFB_CAMERA_SUMMARY "+json.dumps({"cases":len(cases),"renders":len(rows),
       "mapped_points":len(vids),"min_visible_proxy":min(r["visible_proxy"] for r in rows),
       "detector_executed":False,"anatomically_validated":False},sort_keys=True))
+
+if args.fit_fixture:
+    # Convert the exact mesh endpoints to the same world coordinate system as the camera.
+    linear=np.array([list(row) for row in obj.matrix_world.to_3x3()],float)
+    D=np.einsum("ij,njk->nik",linear,g["D"].reshape(-1,3,12)[vids])
+    fixture={"ids":ids,"names":[v[0] for v in g["CANDIDATES"]],
+             "rest":np.array([list(neutral_world[i]) for i in vids]).tolist(),
+             "D":D.tolist(),"cases":fit_cases}
+    with args.fit_fixture.open("x",encoding="utf-8") as out:
+        json.dump(fixture,out,allow_nan=False)
