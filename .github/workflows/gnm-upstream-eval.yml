@@ -492,6 +492,103 @@ jobs:
           mkdir -p "$dest"
           cp beautyopt-viewer/app/{viewer3d.html,viewer3d.js,glb-local.js,morph-controls.js} "$dest/"
           bash beautyopt-viewer/tools/stage_three.sh "$dest"
+      - name: Stage local PC preview with notices and enforced CSP
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          dest="$RUNNER_TEMP/beautyopt-local-preview"
+          mkdir -p "$dest/site" "$dest/licenses" "$dest/source"
+          cp -a dist/. "$dest/site/"
+          # Do not distribute the unmodified camera tracker page or its entry
+          # point. The hardened GNM viewer is the only supported capture UI.
+          rm -f "$dest/site/tracker.html"
+          cp ../LICENSE "$dest/licenses/Puppet-Apache-2.0.txt"
+          cp "$RUNNER_TEMP/gnm/LICENSE" "$dest/licenses/GNM-Apache-2.0.txt"
+          cp -a src "$dest/source/"
+          cp index.html package.json package-lock.json vite.config.ts tsconfig.json "$dest/source/"
+          # Preserve npm dependency license/notice files, including nested deps.
+          python - "$dest" <<'PY'
+          import pathlib, shutil, sys
+          dest=pathlib.Path(sys.argv[1])
+          for p in pathlib.Path("node_modules").rglob("*"):
+              if p.is_file() and p.name.lower().startswith(("license","licence","notice","copying","third-party","third_party")):
+                  target=dest/"licenses"/p
+                  target.parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copy2(p,target)
+          PY
+          cp -a "$dest/site/beautyopt/vendor/three/LICENSE" "$dest/licenses/BeautyOpt-Three-r180-MIT.txt"
+          cat > "$dest/README.txt" <<'TXT'
+          BeautyOpt GNM local preview — EXPERIMENTAL
+          1. Extract the entire archive to a private local directory.
+          2. Open a terminal there with Python 3.10+ installed.
+             Windows: py -3 serve.py
+             macOS/Linux: python3 serve.py
+          3. Open http://127.0.0.1:8765/ in current Chrome or Edge.
+          4. Start camera, face forward neutrally, Fit identity, Stop camera.
+          5. Save face profile (JSON) or Export neutral GLB. Keep both private.
+             Open http://127.0.0.1:8765/beautyopt/viewer3d.html to load the GLB.
+          Stop server with Ctrl+C. Do not expose to the LAN or internet.
+          No cloud account or image upload required. CSP blocks external connections.
+          Approximate synthetic-model fit; no validated anatomical measurement.
+          No skin texture, hair or makeup reconstruction. Real cameras unvalidated.
+          Face profiles and meshes are sensitive derived personal data, not anonymous.
+          Browser downloads may go to a synced Downloads folder; choose private storage.
+          Sources and notices: see PROVENANCE.txt and licenses/. Modified upstream
+          camera lifecycle, profile persistence and GLB output by BeautyOpt.
+          TXT
+          cat > "$dest/PROVENANCE.txt" <<'TXT'
+          GNM Webcam Puppet (Apache-2.0):
+          https://github.com/edualvarado/gnm-webcam-puppet/tree/888b83dca52e16bb84841337ef27a0f93aff3640
+          GNM code and model weights (Apache-2.0):
+          https://github.com/google/GNM/tree/6a05f3d61b80f5d486a1587c180e56f306483cba
+          https://huggingface.co/google/gnm-v3
+          MediaPipe Face Landmarker bundle (Apache-2.0, exact model hash in model card):
+          https://huggingface.co/litert-community/MediaPipe-FaceLandmarker
+          https://github.com/google-ai-edge/mediapipe-samples/issues/407
+          https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+          MediaPipe runtime: https://github.com/google-ai-edge/mediapipe (Apache-2.0)
+          Three.js (MIT): https://github.com/mrdoob/three.js
+          BeautyOpt native viewer: https://github.com/Fimalein/BeautyOpt/tree/2d527d0f540c40a4aad1572723c3c065151cce5a
+          Changes and build recipe: https://github.com/Fimalein/BeautyOpt/pull/55
+          Modified source snapshot and dependency lockfile under source/.
+          TXT
+          (cd "$dest/site" && sha256sum assets/gnm_head.bin assets/gnm_head.json assets/face_landmarker.task) >> "$dest/PROVENANCE.txt"
+          cat > "$dest/serve.py" <<'PY'
+          import functools
+          import http.server
+          import pathlib
+          ROOT=pathlib.Path(__file__).resolve().parent/"site"
+          CSP="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-5ofpvxVlfjfLl2HabHI3myvhBlpBeaEb3J8JAsMbQOM='; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+          class LocalOnlyHandler(http.server.SimpleHTTPRequestHandler):
+              def end_headers(self):
+                  self.send_header("Content-Security-Policy",CSP)
+                  self.send_header("Cache-Control","no-store")
+                  self.send_header("X-Content-Type-Options","nosniff")
+                  self.send_header("Permissions-Policy","camera=(self), microphone=(), geolocation=()")
+                  super().end_headers()
+              def do_GET(self):
+                  if self.headers.get("Host")!=f"127.0.0.1:{self.server.server_port}":
+                      self.send_error(403);return
+                  super().do_GET()
+              def do_HEAD(self):
+                  if self.headers.get("Host")!=f"127.0.0.1:{self.server.server_port}":
+                      self.send_error(403);return
+                  super().do_HEAD()
+              def list_directory(self,path):
+                  self.send_error(403)
+                  return None
+          def server(port=8765):
+              return http.server.ThreadingHTTPServer(("127.0.0.1",port),functools.partial(LocalOnlyHandler,directory=str(ROOT)))
+          if __name__=="__main__":
+              with server() as httpd:
+                  print("Open http://127.0.0.1:8765/  (Ctrl+C to stop)")
+                  try:httpd.serve_forever()
+                  except KeyboardInterrupt:pass
+          PY
+          # Verify exact face-landmarker asset against upstream model card.
+          echo "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff  $dest/site/assets/face_landmarker.task" | sha256sum -c -
+          test -s "$dest/site/index.html"
       - name: Offline-runtime browser smoke (synthetic camera)
         shell: bash
         run: |
@@ -505,11 +602,12 @@ jobs:
           import http.server
           import threading
           from playwright.sync_api import sync_playwright, expect
-          class LocalOnlyHandler(http.server.SimpleHTTPRequestHandler):
-              def end_headers(self):
-                  self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-5ofpvxVlfjfLl2HabHI3myvhBlpBeaEb3J8JAsMbQOM='; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-                  super().end_headers()
-          server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalOnlyHandler)
+          import importlib.util, os
+          from pathlib import Path
+          preview=Path(os.environ["RUNNER_TEMP"])/"beautyopt-local-preview"
+          spec=importlib.util.spec_from_file_location("preview_server",preview/"serve.py")
+          module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+          server=module.server(0)
           threading.Thread(target=server.serve_forever, daemon=True).start()
           base = f"http://127.0.0.1:{server.server_port}"
           try:
@@ -797,6 +895,14 @@ jobs:
           finally:
               server.shutdown();server.server_close()
           PY
+      - name: Upload tested local preview (no personal data)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: beautyopt-local-preview
+          path: ${{ runner.temp }}/beautyopt-local-preview/
+          retention-days: 7
+          if-no-files-found: error
       - name: Summarize scope
         if: success()
         run: |
