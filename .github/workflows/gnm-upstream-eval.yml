@@ -285,6 +285,65 @@ jobs:
           s=s[:start]+block+s[end:]
           p.write_text(s)
           PY
+      - name: Add neutral GNM GLB export using upstream Three.js
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          cat > src/beautyopt-glb.ts <<'TS'
+          import * as THREE from 'three';
+          import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
+          import type {GnmModel} from './gnm.ts';
+          export async function exportNeutralGlb(model:GnmModel,identity:Float32Array):Promise<ArrayBuffer>{
+            if(identity.length!==model.identityDim||!identity.every(v=>Number.isFinite(v)&&Math.abs(v)<=3))throw Error('Invalid identity');
+            const xyz=Float32Array.from(model.bindPose(identity,new Float32Array(model.expressionDim)));
+            if(xyz.length!==3*model.vertexCount||!xyz.every(Number.isFinite))throw Error('Invalid mesh');
+            // GNM's neutral coordinates are metre-scale, +Y up, +Z front,
+            // matching the existing viewer. No pose, expression, texture or
+            // raw identity parameters are embedded in the exported geometry.
+            const geometry=new THREE.BufferGeometry();
+            geometry.setAttribute('position',new THREE.BufferAttribute(xyz,3));
+            geometry.setIndex(new THREE.BufferAttribute(Uint16Array.from(model.triangles),1));
+            geometry.computeVertexNormals();
+            const material=new THREE.MeshStandardMaterial({color:0xc99983,roughness:0.9});
+            const mesh=new THREE.Mesh(geometry,material);
+            mesh.name='GNM neutral geometry';
+            try{
+              const out=await new GLTFExporter().parseAsync(mesh,{binary:true,onlyVisible:true});
+              if(!(out instanceof ArrayBuffer)||out.byteLength>40*1024*1024)throw Error('Invalid GLB output');
+              return out;
+            }finally{geometry.dispose();material.dispose();}
+          }
+          TS
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("src/main.ts")
+          s=p.read_text()
+          old="import {modelKey,serialize,parse,MAX_PROFILE_BYTES} from './beautyopt-profile.ts';"
+          assert s.count(old)==1
+          s=s.replace(old,old+"\nimport {exportNeutralGlb} from './beautyopt-glb.ts';")
+          old="    profileButtons.append(save,load,file);"
+          # Indentation in the temporary patch is not part of the contract.
+          if old not in s:old="profileButtons.append(save,load,file);"
+          assert s.count(old)==1
+          s=s.replace(old,old+"""
+              const exportGlb=element('button',undefined,'Export neutral GLB');
+              profileButtons.append(exportGlb);
+              exportGlb.addEventListener('click',async()=>{
+                const snapshot=Float32Array.from(state.identity);
+                exportGlb.disabled=true;
+                try{
+                  const buffer=await exportNeutralGlb(model,snapshot);
+                  const url=URL.createObjectURL(new Blob([buffer],{type:'model/gltf-binary'}));
+                  const a=document.createElement('a');a.href=url;a.download='beautyopt-neutral-face.glb';a.click();
+                  setTimeout(()=>URL.revokeObjectURL(url),30000);
+                  status.textContent='Private neutral GLB prepared. Keep it local.';
+                }catch(error){status.textContent='GLB export failed: '+String(error);}
+                finally{exportGlb.disabled=false;}
+              });
+          """)
+          p.write_text(s)
+          PY
       - name: Locked JS dependencies, upstream tests and static build
         shell: bash
         run: |
@@ -420,6 +479,19 @@ jobs:
           TS
           node src/beautyopt-stress.ts
           rm src/beautyopt-stress.ts
+      - name: Stage pinned BeautyOpt native viewer for GLB compatibility test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          git init beautyopt-viewer
+          git -C beautyopt-viewer fetch --depth=1 https://github.com/Fimalein/BeautyOpt.git 2d527d0f540c40a4aad1572723c3c065151cce5a
+          git -C beautyopt-viewer checkout --detach FETCH_HEAD
+          test "$(git -C beautyopt-viewer rev-parse HEAD)" = 2d527d0f540c40a4aad1572723c3c065151cce5a
+          dest="$RUNNER_TEMP/puppet/web_puppet/dist/beautyopt"
+          mkdir -p "$dest"
+          cp beautyopt-viewer/app/{viewer3d.html,viewer3d.js,glb-local.js,morph-controls.js} "$dest/"
+          bash beautyopt-viewer/tools/stage_three.sh "$dest"
       - name: Offline-runtime browser smoke (synthetic camera)
         shell: bash
         run: |
@@ -435,7 +507,7 @@ jobs:
           from playwright.sync_api import sync_playwright, expect
           class LocalOnlyHandler(http.server.SimpleHTTPRequestHandler):
               def end_headers(self):
-                  self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                  self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-5ofpvxVlfjfLl2HabHI3myvhBlpBeaEb3J8JAsMbQOM='; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
                   super().end_headers()
           server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalOnlyHandler)
           threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -498,6 +570,34 @@ jobs:
                       assert json.loads(third.value.path().read_text())==profile
                       assert page.evaluate("window.cameraCalls") == 0
                       print("GNM_PROFILE_ROUNDTRIP",viewport,"64 coefficients preserved; incompatible model rejected")
+                      with page.expect_download() as exported:
+                          page.get_by_role("button",name="Export neutral GLB",exact=True).click()
+                      glb=exported.value.path().read_bytes()
+                      import struct
+                      assert struct.unpack_from("<III",glb)==(0x46546c67,2,len(glb))
+                      n,kind=struct.unpack_from("<II",glb,12)
+                      assert kind==0x4e4f534a
+                      doc=json.loads(glb[20:20+n])
+                      primitive=doc["meshes"][0]["primitives"][0]
+                      assert not doc.get("extensionsUsed") and not doc.get("images") and not primitive.get("targets")
+                      assert doc["accessors"][primitive["attributes"]["POSITION"]]["count"]>1000
+                      assert doc["accessors"][primitive["indices"]]["count"]>3000
+                      assert "coefficients" not in json.dumps(doc)
+                      # Reuse the actual pinned BeautyOpt viewer and its local
+                      # GLB validation/loader, not a mock or new viewer.
+                      native=context.new_page()
+                      native.on("pageerror",lambda e:errors.append(str(e)))
+                      native.goto(base+"/beautyopt/viewer3d.html")
+                      expect(native.locator("#viewer-status")).to_contain_text("合成サンプル",timeout=30000)
+                      native.locator("#local-file").set_input_files({"name":"neutral.glb","mimeType":"model/gltf-binary","buffer":glb})
+                      expect(native.locator("#viewer-status")).to_contain_text("ローカルGLB",timeout=30000)
+                      expect(native.locator("#morphs")).to_contain_text("操作可能なモーフターゲットはありません")
+                      native.click("#side")
+                      native.click("#front")
+                      native.click("#clear")
+                      expect(native.locator("#viewer-status")).to_have_text("モデル未選択")
+                      native.close()
+                      print("GNM_NATIVE_GLB",viewport,len(glb),"bytes; native viewer loaded and cleared")
                       page.get_by_role("button", name="Start camera", exact=True).click()
                       expect(page.get_by_role("button", name="Stop camera", exact=True)).to_be_visible(timeout=60000)
                       assert page.evaluate("window.capturedTracks.some(t=>t.kind==='video'&&t.readyState==='live')")
@@ -655,7 +755,7 @@ jobs:
           from playwright.sync_api import sync_playwright
           class LocalOnlyHandler(http.server.SimpleHTTPRequestHandler):
               def end_headers(self):
-                  self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                  self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-5ofpvxVlfjfLl2HabHI3myvhBlpBeaEb3J8JAsMbQOM='; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
                   super().end_headers()
           server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalOnlyHandler)
           threading.Thread(target=server.serve_forever,daemon=True).start()
