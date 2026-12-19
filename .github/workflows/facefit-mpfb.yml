@@ -1,0 +1,73 @@
+name: FaceFit MPFB synthetic benchmark
+on:
+  pull_request:
+    paths:
+      - 'tests/mpfb_facefit_fixture.py'
+      - 'tests/facefit_mpfb_benchmark.py'
+      - 'tests/mpfb_interaction_probe.py'
+      - 'tests/facefit_solver_benchmark.py'
+      - 'tools/blender_shape_bridge.py'
+      - '.github/workflows/facefit-mpfb.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Obtain Blender 4.2.22 from official distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base=https://mirror.blender.org/release/Blender4.2
+          file=blender-4.2.22-linux-x64.tar.xz
+          curl --fail --location --retry 2 --proto '=https' "$base/$file" -o "$file"
+          curl --fail --location --retry 2 --proto '=https' "$base/blender-4.2.22.sha256" -o checksums.txt
+          grep -E " [ *]?$file$" checksums.txt > selected.sha256
+          sha256sum -c selected.sha256
+          tar -xf "$file"
+          echo "$RUNNER_TEMP/blender-4.2.22-linux-x64" >> "$GITHUB_PATH"
+      - name: Install MPFB from official extension repository (isolated runner)
+        run: |
+          blender --background --online-mode --command extension install --sync --enable blender_org.mpfb
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Provision pinned solver and correspondence fixture source
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/facefit-mpfb"
+          mkdir -p "$tmp/home"
+          base=https://raw.githubusercontent.com/VGCLUB/facefit-mpfb/fcf139a8ea901b45cfe5af1d3f8a5d235a000e4c
+          curl --fail --location --proto '=https' --retry 2 "$base/facefit/fit.py" -o "$tmp/fit.py"
+          curl --fail --location --proto '=https' --retry 2 "$base/data/mp_to_mpfb.json" -o "$tmp/corr.json"
+          test "$(git hash-object "$tmp/fit.py")" = e868c85d53155c9779e687bb7c327d42de2b0357
+          test "$(git hash-object "$tmp/corr.json")" = 5db8c905ff9205bdb7bc80c0f5952741cdfa2b2c
+          python -m venv "$tmp/venv"
+          "$tmp/venv/bin/python" -m pip install --only-binary=:all: --no-deps numpy==2.2.6 scipy==1.15.3
+      - name: Generate registered synthetic points with actual MPFB morphs
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/facefit-mpfb"
+          blender_bin="$(command -v blender)"
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$HOME" PATH=/usr/bin:/bin \
+            "$blender_bin" --background --offline-mode --disable-autoexec --python-exit-code 1 --python tests/mpfb_facefit_fixture.py -- \
+            --correspondences "$tmp/corr.json" --output "$tmp/fixture.json"
+      - name: Run existing solver against held-out synthetic points
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/facefit-mpfb"
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+            env -i HOME="$tmp/home" PATH=/usr/bin:/bin OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+            "$tmp/venv/bin/python" -I "$GITHUB_WORKSPACE/tests/facefit_mpfb_benchmark.py" --solver "$tmp/fit.py" --fixture "$tmp/fixture.json"
+      - name: Remove disposable fixture
+        if: always()
+        run: rm -f "$RUNNER_TEMP/facefit-mpfb/fixture.json"
