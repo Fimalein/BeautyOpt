@@ -1,6 +1,6 @@
 # M13 reuse-first: Anny vs MHR full-body models (Issue #56)
 
-Status: **experimental evaluation; gates 1–4 passed in CI** (gate 4 is diagnostic; no adoption decision yet). Nothing from Anny or MHR is vendored, deployed or redistributed. The workflow `.github/workflows/body-model-eval.yml` installs pinned upstream sources in isolated CI. It feeds them fixed synthetic parameters only and uploads no meshes or assets.
+Status: **experimental evaluation; gates 1–4 and the cross-model fit passed in CI** (diagnostic; no adoption decision yet). Nothing from Anny or MHR is vendored, deployed or redistributed. The workflow `.github/workflows/body-model-eval.yml` installs pinned upstream sources in isolated CI. It feeds them fixed synthetic parameters only and uploads no meshes or assets.
 
 The numbers below were first measured in a local Linux container (Python 3.13, CPU torch 2.14.1) and then reproduced in CI run [50507171865](https://github.com/Fimalein/BeautyOpt/actions/runs/50507171865) (job `probe`, Python 3.12, torch 2.14.1+cpu, 2026-12-19). CI matched the local run on every listed value; only floating-point differences appeared beyond the shown precision. The MHR LOD1 zip and LICENSE digests verified, and the non-commercial guard held.
 
@@ -96,9 +96,38 @@ Observations (geometry only — not realism, accuracy or attractiveness):
 - **Anny gaps.** Anny's lower window coverage partly comes from a lip seam that frontal rays pass through: the default topology has no visible mouth interior, as seen in a local depth-image check.
 - **Hypothesis to test next.** MHR's head has only 20 identity dimensions, against GNM's 170. MHR may be unable to reproduce individual faces that GNM can. This was not tested. A cross-model test would fit MHR head coefficients to GNM-sampled faces and report the residual.
 
+## Cross-model face expressiveness (`tests/cross_model_fit.py`)
+
+Question: can each model's face parameters reproduce faces sampled from GNM Head, the richest statistical head space evaluated here?
+
+Results are from CI run [50546361494](https://github.com/Fimalein/BeautyOpt/actions/runs/50546361494) (job `probe`, head `3f83cca`). The GNM weights are the same as in gate 4.
+
+Method:
+- Targets: 8 seeded GNM faces. The 170 head identity coefficients are drawn from N(0,1) and clipped to ±3.
+- Points: the front-visible vertices in the gate-4 window, anchored on the nose tip.
+- Each model is fitted with a similarity transform plus bounded face coefficients. The fit minimises symmetric point-to-plane distance and recomputes nearest neighbours every step.
+- Baseline ("neutral"): the same fit with the coefficients fixed at 0.
+- Control: fitting GNM to its own samples measures the residual left by the metric and the optimiser alone.
+
+| Fitted model (dims) | Neutral RMS | Fitted RMS (mean / max) | Mean reduction |
+| --- | ---: | ---: | ---: |
+| GNM Head v3 (170), control | 1.75 mm | 0.15 / 0.19 mm | 91% |
+| MHR LOD1, head coefficients 20–39 (20) | 2.11 mm | 0.65 / 0.77 mm | 64% |
+| MHR LOD1, all identity coefficients (45) | 2.11 mm | 0.65 / 0.77 mm | 64% |
+| Anny, face/head sliders (129) | 2.86 mm | 1.06 / 1.12 mm | 62% |
+
+A local check fitted MHR to its own samples (3 targets) and reached 0.18 mm, so the metric and optimiser can approach the GNM control level on MHR's mesh too.
+
+Observations (synthetic geometry only, not realism or accuracy):
+- **MHR's head space leaves about 0.5 mm above the control floor.** MHR reaches 0.65 mm against 0.15 mm for GNM on its own samples, and 0.18 mm for MHR on its own samples. This supports the gate-4 hypothesis: 20 head dimensions cannot reproduce all GNM face variation. The gap is still sub-millimetre on average under this metric.
+- **MHR's body and hand coefficients add nothing for the face.** The 45-dimension fit is identical to the 20-dimension fit, consistent with the face-edit locality result.
+- **Anny's sliders reproduce less.** They leave about 1.06 mm. Anny's coarser mesh (3.7 mm median edge) may contribute; no Anny self-fit control was run, so mesh resolution and shape-space limits are not separated.
+- **Residual is not identity error.** Residuals include eyeball and mouth-seam geometry differences between models. They are small compared with the neutral baseline, but an RMS over the face hides where the error lies, which may be in perceptually important regions such as the eyes and lips.
+
 ## Not done / next
 
-- Cross-model expressiveness: fit MHR head coefficients (and Anny face sliders) to GNM-sampled faces and report the residual.
+- Anny self-fit control, and per-region residual maps (eyes, nose, lips, jaw) for the cross-model fit.
+- Decide the MVP combination (e.g. Anny or MHR body + GNM head with a neck-seam plan, or MHR LOD0 alone), with the owner.
 - Pin the GNM weights to a fixed revision instead of `main`.
 - Use Anny's calibrated shape distribution; map MHR scale parameters.
 - Ethnicity mixing targets: excluded by the default phenotypes, and the probe asserts they are absent. They must stay out of any recommendation input.
