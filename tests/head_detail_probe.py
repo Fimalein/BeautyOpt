@@ -123,13 +123,9 @@ def face_frame(v, tip):
     return (v - v[tip]) * 1000.0
 
 
-def neutral_detail(v_mm, faces):
-    """Visible-vertex detail. Counting 2 mm raster hits saturates once
-    triangles are smaller than a pixel, so vertices are tested directly
-    against a fine 0.5 mm raster: a vertex in the window is visible if it
-    is no more than 1 mm behind the front-most depth at its pixel."""
-    depth, _ = rasterise(v_mm, faces)
-    fine_mm = 0.5
+def visible_vertices(v_mm, faces, fine_mm=0.5):
+    """Vertices inside the window that are no more than 1 mm behind the
+    front-most depth of a fine raster at their pixel."""
     fine, _ = rasterise(v_mm, faces, fine_mm)
     nx, ny = grid_shape(fine_mm)
     gx = np.rint((v_mm[:, 0] - WINDOW_X_MM[0]) / fine_mm).astype(int)
@@ -138,6 +134,15 @@ def neutral_detail(v_mm, faces):
     visible = np.zeros(len(v_mm), bool)
     front = fine[gy[inside] * nx + gx[inside]]
     visible[inside] = np.isfinite(front) & (v_mm[inside, 2] >= front - 1.0)
+    return visible
+
+
+def neutral_detail(v_mm, faces):
+    """Visible-vertex detail. Counting 2 mm raster hits saturates once
+    triangles are smaller than a pixel, so vertices are tested directly
+    against a fine 0.5 mm raster (visible_vertices)."""
+    depth, _ = rasterise(v_mm, faces)
+    visible = visible_vertices(v_mm, faces)
     f = faces[visible[faces].all(axis=1)]
     edges = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
     edges = np.unique(np.sort(edges, axis=1), axis=0)
