@@ -1,0 +1,104 @@
+name: Body model evaluation (Anny vs MHR, experimental)
+# Issue #56. Isolated reuse-first evaluation with synthetic parameters only.
+# No personal data, no deployment, no uploaded model assets or meshes.
+on:
+  pull_request:
+    paths:
+      - 'tests/body_model_probe.py'
+      - 'tests/body_model_viewer.py'
+      - 'app/viewer3d*'
+      - 'app/glb-local.js'
+      - 'app/morph-controls.js'
+      - 'tools/stage_three.sh'
+      - '.github/workflows/body-model-eval.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ANNY_SHA: 8f35dc2df1c4062fd2fae86734f9705de50c0c2b  # tag v0.6.2
+      MHR_SHA: 137525d1f27011afe65e475b9b3071518d43f954   # tag v1.2.2
+      MHR_RELEASE: v1.2.2
+      TORCH_VERSION: 2.14.1  # MHR pixi.lock; torch 2.16 lacks torch.jit.trace used by an MHR test
+      OMP_NUM_THREADS: 2
+      PIP_DISABLE_PIP_VERSION_CHECK: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch pinned upstream sources (no credentials)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for spec in anny:naver/anny:"$ANNY_SHA" mhr:facebookresearch/MHR:"$MHR_SHA"; do
+            IFS=: read -r dir remote sha <<< "$spec"
+            git init -q "$dir"
+            git -C "$dir" fetch -q --depth=1 "https://github.com/$remote.git" "$sha"
+            git -C "$dir" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
+          done
+          head -3 anny/LICENSE
+          head -2 anny/src/anny/data/mpfb2/LICENSE.md
+          head -2 mhr/LICENSE
+      - name: Install CPU-only packages from pinned sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install "torch==$TORCH_VERSION" --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "$RUNNER_TEMP/anny"
+          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MHR=1.2.2 python -m pip install "$RUNNER_TEMP/mhr"
+          python -m pip install pytest playwright
+          python -m pip freeze
+      - name: Download and verify MHR release assets (LOD1 converted)
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/venv/bin/activate"
+          dest="$RUNNER_TEMP/mhr-assets"
+          mkdir -p "$dest"
+          (cd "$dest" && mhr-download-assets --release "$MHR_RELEASE" --lod 1 --dest .)
+          (cd "$dest" && sha256sum -c -) <<'SUMS'
+          e8fa874ccdaa12a87ee830d5aac84581c68bde6dceb919836d75c39671c05724  mhr-assets-v1-common.zip
+          2ce8cb91de90873ec80813a0c587344738496819ba3f09fefbc5393c40dc6e2e  mhr-assets-v1-lod1.zip
+          cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  assets/LICENSE.txt
+          SUMS
+          head -2 "$dest/assets/LICENSE.txt"
+          sha256sum "$dest"/assets/*
+      - name: Upstream tests (selected, no non-commercial data)
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/venv/bin/activate"
+          export ANNY_CACHE_DIR="$RUNNER_TEMP/anny-cache"
+          (cd "$RUNNER_TEMP/anny" && python -m pytest -q test/test_local_changes.py test/test_symmetry.py test/test_regression_vs_fixtures.py test/test_facial_actions.py)
+          ln -s "$RUNNER_TEMP/mhr-assets/assets" "$RUNNER_TEMP/mhr/assets"
+          (cd "$RUNNER_TEMP/mhr" && python -m pytest -q tests/test_model.py tests/test_coordinate_system.py tests/test_torch_rig.py tests/test_sparse_linear.py tests/test_asset_folder.py)
+          # anny downloads a non-commercial SMPL bundle only on demand; it must never appear.
+          test ! -e "$ANNY_CACHE_DIR/noncommercial"
+      - name: Synthetic probe (shape range, units, face-edit locality, GLB)
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/venv/bin/activate"
+          export ANNY_CACHE_DIR="$RUNNER_TEMP/anny-cache"
+          python -I tests/body_model_probe.py anny --out "$RUNNER_TEMP/out/anny"
+          python -I tests/body_model_probe.py mhr --assets "$RUNNER_TEMP/mhr-assets/assets" --out "$RUNNER_TEMP/out/mhr"
+          test ! -e "$ANNY_CACHE_DIR/noncommercial"
+      - name: Load neutral GLBs in pinned BeautyOpt viewer
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m playwright install --with-deps chromium
+          python tests/body_model_viewer.py anny="$RUNNER_TEMP/out/anny/neutral.glb" mhr="$RUNNER_TEMP/out/mhr/neutral.glb"
+      - name: Summarize scope
+        run: echo 'Pinned Anny/MHR build, selected upstream tests, synthetic probe and viewer load passed. No image fitting, human geometry validation or redistribution approval.' >> "$GITHUB_STEP_SUMMARY"

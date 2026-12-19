@@ -32,6 +32,8 @@ Photo calibration, beauty knowledge, preference learning and 3D integration are 
 
 - [Local prepared-mesh GLB export (experimental)](docs/m10-local-glb-export.md)
 
+- [M13 Anny vs MHR full-body model evaluation (experimental)](docs/m13-body-models.md)
+
 - [Architecture and acceptance criteria](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
 - [Privacy and third-party licensing](docs/privacy.md)
