@@ -1,8 +1,8 @@
 # M13 reuse-first: Anny vs MHR full-body models (Issue #56)
 
-Status: **experimental evaluation, gates 1–3 in progress**. Nothing from Anny or MHR is vendored, deployed or redistributed. The workflow `.github/workflows/body-model-eval.yml` installs pinned upstream sources in isolated CI. It feeds them fixed synthetic parameters only and uploads no meshes or assets.
+Status: **experimental evaluation; gates 1–3 passed in CI, gate 4 not started**. Nothing from Anny or MHR is vendored, deployed or redistributed. The workflow `.github/workflows/body-model-eval.yml` installs pinned upstream sources in isolated CI. It feeds them fixed synthetic parameters only and uploads no meshes or assets.
 
-The numbers below come from a local run in a Linux container on 2026-12-19: Python 3.13, CPU-only torch 2.14.1, Anny cache freshly built. CI runs the same scripts on Python 3.12. CI results are **pending**, and these numbers must be re-checked against the first CI log.
+The numbers below were first measured in a local Linux container (Python 3.13, CPU torch 2.14.1) and then reproduced in CI run [50507171865](https://github.com/Fimalein/BeautyOpt/actions/runs/50507171865) (job `probe`, Python 3.12, torch 2.14.1+cpu, 2026-12-19). CI matched the local run on every listed value; only floating-point differences appeared beyond the shown precision. The MHR LOD1 zip and LICENSE digests verified, and the non-commercial guard held.
 
 ## Pins and licenses
 
@@ -62,7 +62,6 @@ Observations (not judgments of realism):
 
 ## Not done / next
 
-- First CI run and comparison of its log against the numbers above.
 - Gate 4: compare head geometry against GNM Head on synthetic samples, and try MHR LOD0.
 - Use Anny's calibrated shape distribution; map MHR scale parameters.
 - Ethnicity mixing targets: excluded by the default phenotypes, and the probe asserts they are absent. They must stay out of any recommendation input.
