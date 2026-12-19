@@ -6,6 +6,7 @@ on:
     paths:
       - 'tests/body_model_probe.py'
       - 'tests/body_model_viewer.py'
+      - 'tests/head_detail_probe.py'
       - 'app/viewer3d*'
       - 'app/glb-local.js'
       - 'app/morph-controls.js'
@@ -22,6 +23,7 @@ jobs:
       ANNY_SHA: 8f35dc2df1c4062fd2fae86734f9705de50c0c2b  # tag v0.6.2
       MHR_SHA: 137525d1f27011afe65e475b9b3071518d43f954   # tag v1.2.2
       MHR_RELEASE: v1.2.2
+      GNM_SHA: 6a05f3d61b80f5d486a1587c180e56f306483cba  # same pin as #55
       TORCH_VERSION: 2.14.1  # MHR pixi.lock; torch 2.16 lacks torch.jit.trace used by an MHR test
       OMP_NUM_THREADS: 2
       PIP_DISABLE_PIP_VERSION_CHECK: 1
@@ -37,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          for spec in anny:naver/anny:"$ANNY_SHA" mhr:facebookresearch/MHR:"$MHR_SHA"; do
+          for spec in anny:naver/anny:"$ANNY_SHA" mhr:facebookresearch/MHR:"$MHR_SHA" gnm:google/GNM:"$GNM_SHA"; do
             IFS=: read -r dir remote sha <<< "$spec"
             git init -q "$dir"
             git -C "$dir" fetch -q --depth=1 "https://github.com/$remote.git" "$sha"
@@ -47,6 +49,7 @@ jobs:
           head -3 anny/LICENSE
           head -2 anny/src/anny/data/mpfb2/LICENSE.md
           head -2 mhr/LICENSE
+          head -2 gnm/LICENSE
       - name: Install CPU-only packages from pinned sources
         shell: bash
         run: |
@@ -56,6 +59,9 @@ jobs:
           python -m pip install "torch==$TORCH_VERSION" --index-url https://download.pytorch.org/whl/cpu
           python -m pip install "$RUNNER_TEMP/anny"
           SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MHR=1.2.2 python -m pip install "$RUNNER_TEMP/mhr"
+          # GNM NumPy backend only: skip TensorFlow (used by the semantic sampler, not needed here).
+          python -m pip install --no-deps "$RUNNER_TEMP/gnm"
+          python -m pip install absl-py etils immutabledict importlib_resources jaxtyping opt-einsum scipy "typeguard==2.13.3" tqdm
           python -m pip install pytest playwright
           python -m pip freeze
       - name: Download and verify MHR release assets (LOD1 converted)
@@ -93,6 +99,36 @@ jobs:
           python -I tests/body_model_probe.py anny --out "$RUNNER_TEMP/out/anny"
           python -I tests/body_model_probe.py mhr --assets "$RUNNER_TEMP/mhr-assets/assets" --out "$RUNNER_TEMP/out/mhr"
           test ! -e "$ANNY_CACHE_DIR/noncommercial"
+      - name: Download GNM Head v3 weights and MHR LOD0 assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/venv/bin/activate"
+          mkdir -p "$RUNNER_TEMP/gnm-weights"
+          # Model card: https://huggingface.co/google/gnm-v3 (Apache-2.0). Log the revision and digest.
+          curl --fail --silent --show-error --max-time 60 https://huggingface.co/api/models/google/gnm-v3 \
+            | python -c 'import json,sys; d=json.load(sys.stdin); print("GNM_HF_REVISION", d.get("sha"), d.get("cardData",{}).get("license"))'
+          curl --fail --location --retry 3 --max-time 600 -o "$RUNNER_TEMP/gnm-weights/gnm_head.npz" \
+            https://huggingface.co/google/gnm-v3/resolve/main/v3_0/gnm_head.npz
+          sha256sum "$RUNNER_TEMP/gnm-weights/gnm_head.npz"
+          dest="$RUNNER_TEMP/mhr-assets"
+          (cd "$dest" && mhr-download-assets --release "$MHR_RELEASE" --lod 0 --dest .)
+          (cd "$dest" && sha256sum -c -) <<'SUMS'
+          9fb40c41bb2a629c670c2133bde36341546ee37a08ed0128ea2cbe3eb8fb9183  mhr-assets-v1-lod0.zip
+          SUMS
+          rm "$dest"/mhr-assets-v1-*.zip
+          df -h "$RUNNER_TEMP"
+      - name: Gate 4 frontal face detail (synthetic, Anny / MHR LOD1 / MHR LOD0 / GNM Head)
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/venv/bin/activate"
+          export ANNY_CACHE_DIR="$RUNNER_TEMP/anny-cache"
+          python tests/head_detail_probe.py anny
+          python tests/head_detail_probe.py mhr --assets "$RUNNER_TEMP/mhr-assets/assets" --lod 1
+          python tests/head_detail_probe.py mhr --assets "$RUNNER_TEMP/mhr-assets/assets" --lod 0
+          python tests/head_detail_probe.py gnm --npz "$RUNNER_TEMP/gnm-weights/gnm_head.npz"
+          test ! -e "$ANNY_CACHE_DIR/noncommercial"
       - name: Load neutral GLBs in pinned BeautyOpt viewer
         shell: bash
         run: |
@@ -101,4 +137,4 @@ jobs:
           python -m playwright install --with-deps chromium
           python tests/body_model_viewer.py anny="$RUNNER_TEMP/out/anny/neutral.glb" mhr="$RUNNER_TEMP/out/mhr/neutral.glb"
       - name: Summarize scope
-        run: echo 'Pinned Anny/MHR build, selected upstream tests, synthetic probe and viewer load passed. No image fitting, human geometry validation or redistribution approval.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'Pinned Anny/MHR/GNM build, selected upstream tests, synthetic probe, gate-4 face detail and viewer load passed. No image fitting, human geometry validation or redistribution approval.' >> "$GITHUB_STEP_SUMMARY"
