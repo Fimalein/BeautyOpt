@@ -1,0 +1,909 @@
+name: GNM upstream evaluation (experimental)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/gnm-upstream-eval.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  upstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      PUPPET_SHA: 888b83dca52e16bb84841337ef27a0f93aff3640
+      GNM_SHA: 6a05f3d61b80f5d486a1587c180e56f306483cba
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      TF_CPP_MIN_LOG_LEVEL: '2'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fetch pinned source (no repository credentials)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for spec in puppet:edualvarado/gnm-webcam-puppet:"$PUPPET_SHA" gnm:google/GNM:"$GNM_SHA"; do
+            IFS=: read -r dir remote sha <<< "$spec"
+            git init "$dir"
+            git -C "$dir" fetch --depth=1 "https://github.com/$remote.git" "$sha"
+            git -C "$dir" checkout --detach FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
+          done
+      - name: Install and run upstream Python numerical checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet"
+          python -m venv "$RUNNER_TEMP/gnm-venv"
+          source "$RUNNER_TEMP/gnm-venv/bin/activate"
+          python -m pip install "$RUNNER_TEMP/gnm"
+          python -m pip freeze
+          mkdir -p webcam_puppet/assets
+          curl --fail --location --retry 3 --max-time 180 -o webcam_puppet/assets/face_landmarker.task https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+          sha256sum webcam_puppet/assets/face_landmarker.task
+          python -m web_puppet.tools.export_assets
+          test -s web_puppet/public/assets/gnm_head.bin
+          test -s web_puppet/public/assets/gnm_head.json
+          sha256sum web_puppet/public/assets/gnm_head.*
+          python -m web_puppet.tools.export_assets_test
+          python -m web_puppet.tools.dump_test_vectors
+      - name: Apply experimental camera lifecycle hardening to pinned upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          python - <<'PY'
+          from pathlib import Path
+          def replace(s, old, new):
+              if s.count(old)!=1:
+                  raise RuntimeError("Pinned source changed: "+old[:100])
+              return s.replace(old,new)
+          p=Path("src/pip.ts")
+          s=p.read_text()
+          s=replace(s,"  latest: FaceFrame | null = null;", """  private lastFace: FaceFrame | null = null;
+            private lastFaceAt = -Infinity;
+            private lastVideoTime = -1;
+            private generation = 0;
+            private starting = false;
+            private raf = 0;
+            get latest(): FaceFrame | null {
+              return this.running && performance.now()-this.lastFaceAt <= 500 ? this.lastFace : null;
+            }""")
+          s=replace(s,"  showPoints?: boolean;","  showPoints?: boolean;\n  onStopped?: () => void;")
+          s=replace(s,"  private readonly showPoints: boolean;","  private readonly showPoints: boolean;\n  private readonly onStopped?: () => void;")
+          s=replace(s,"    this.showPoints = showPoints;","    this.showPoints = showPoints;\n    this.onStopped = options.onStopped;")
+          begin=s.index("  async start(): Promise<void> {")
+          end=s.index("  private loop = ",begin)
+          s=s[:begin]+"""  async start(): Promise<void> {
+              if (this.running || this.starting) return;
+              if (document.hidden) throw new Error('Camera requires a visible page');
+              const ticket=++this.generation;
+              this.starting=true;
+              let tracker: FaceTracker | null=null;
+              let stream: MediaStream | null=null;
+              const valid=()=>ticket===this.generation && !document.hidden;
+              try {
+                tracker=await FaceTracker.create();
+                if (!valid()) throw new Error('Camera start cancelled');
+                stream=await navigator.mediaDevices.getUserMedia({
+                  audio:false, video:{facingMode:{ideal:'user'},width:{ideal:1280},height:{ideal:720}},
+                });
+                if (!valid()) throw new Error('Camera start cancelled');
+                this.tracker=tracker; tracker=null;
+                this.stream=stream; stream=null;
+                this.video.srcObject=this.stream;
+                for (const track of this.stream.getVideoTracks()) {
+                  track.addEventListener('ended',()=>{if(ticket===this.generation)this.stop();},{once:true});
+                }
+                await this.video.play();
+                if (!valid()) throw new Error('Camera start cancelled');
+                this.running=true;
+                this.previous=performance.now();
+                this.lastVideoTime=-1;
+                this.loop();
+              } catch(error) {
+                if(ticket===this.generation)this.stop();
+                throw error;
+              } finally {
+                tracker?.close();
+                stream?.getTracks().forEach(t=>t.stop());
+                if(ticket===this.generation)this.starting=false;
+              }
+            }
+          
+            stop(): void {
+              const wasActive=this.starting||this.running||!!this.stream;
+              ++this.generation;
+              this.starting=false;
+              this.running=false;
+              cancelAnimationFrame(this.raf);
+              for(const track of this.stream?.getTracks()??[])track.stop();
+              this.stream=null;
+              this.video.srcObject=null;
+              this.tracker?.close();
+              this.tracker=null;
+              this.lastFace=null;
+              this.lastFaceAt=-Infinity;
+              this.lastVideoTime=-1;
+              this.fps=0;
+              this.context.clearRect(0,0,this.size,this.size);
+              if(wasActive)this.onStopped?.();
+            }
+          
+          """+s[end:]
+          begin=s.index("      const frame = this.tracker.detect(this.video, now);")
+          end=s.index("      const crop = ",begin)
+          s=s[:begin]+"""      if (this.video.currentTime !== this.lastVideoTime && this.video.readyState >= 2) {
+                  this.lastVideoTime=this.video.currentTime;
+                  try {
+                    this.lastFace=this.tracker.detect(this.video,now);
+                    this.lastFaceAt=now;
+                  } catch {
+                    this.stop();
+                    return;
+                  }
+                }
+          
+          """+s[end:]
+          s=replace(s,"    requestAnimationFrame(this.loop);","    this.raf=requestAnimationFrame(this.loop);")
+          p.write_text(s)
+          p=Path("src/main.ts")
+          s=p.read_text()
+          s=replace(s,"  const pip = new FacePip(pipCanvas, { size: 480 });","""  const pip = new FacePip(pipCanvas, { size: 480, onStopped:()=>{
+                pipCanvas.classList.remove('live');
+                pipStatus.textContent='';
+                camera.textContent='Start camera';
+              } });
+              window.addEventListener('pagehide',()=>pip.stop());
+              document.addEventListener('visibilitychange',()=>{if(document.hidden)pip.stop();});""")
+          s=replace(s,"      await pip.start();\n      pipCanvas.classList.add('live');","      await pip.start();\n      if(!pip.isRunning)throw new Error('Camera start cancelled');\n      pipCanvas.classList.add('live');")
+          p.write_text(s)
+          PY
+      - name: Add experimental local identity profile round trip
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          cat > src/beautyopt-profile.ts <<'TS'
+          import type {GnmModel} from './gnm.ts';
+          export const MAX_PROFILE_BYTES=16384;
+          export async function modelKey(model:GnmModel){
+            // Bind to both the model binary and ordered basis metadata.
+            const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',model.buffer)),b=>b.toString(16).padStart(2,'0')).join('');
+            return {sha256:hash,version:model.manifest.model.version,variant:model.manifest.model.variant,indices:Array.from(model.manifest.identity.indices),names:Array.from(model.manifest.identity.names)};
+          }
+          export type ModelKey=Awaited<ReturnType<typeof modelKey>>;
+          function validated(values:unknown,count:number):Float32Array{
+            if(!Array.isArray(values)||values.length!==count||!values.every(v=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=3))throw Error('Invalid identity coefficients');
+            return Float32Array.from(values);
+          }
+          export function serialize(key:ModelKey,identity:Float32Array):string{
+            const coefficients=Array.from(validated(Array.from(identity),key.indices.length));
+            return JSON.stringify({schema:'beautyopt.gnm.identity',version:1,model:key,coefficients});
+          }
+          export function parse(key:ModelKey,text:string):Float32Array{
+            if(new TextEncoder().encode(text).length>MAX_PROFILE_BYTES)throw Error('Profile too large');
+            const doc=JSON.parse(text);
+            if(!doc||doc.schema!=='beautyopt.gnm.identity'||doc.version!==1)throw Error('Unsupported profile format');
+            const m=doc.model;
+            if(!m||m.sha256!==key.sha256||m.version!==key.version||m.variant!==key.variant||JSON.stringify(m.indices)!==JSON.stringify(key.indices)||JSON.stringify(m.names)!==JSON.stringify(key.names))throw Error('Incompatible model assets');
+            return validated(doc.coefficients,key.indices.length);
+          }
+          TS
+          cat > src/beautyopt-profile.test.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import test from 'node:test';
+          import {parse,serialize,MAX_PROFILE_BYTES,type ModelKey} from './beautyopt-profile.ts';
+          const key:ModelKey={sha256:'a'.repeat(64),version:'3',variant:'head',indices:[0,1,2],names:['a','b','c']};
+          test('local profile keeps float32 values exactly',()=>{
+            const identity=Float32Array.from([0.123456789,-1.25,3]);
+            assert.deepEqual(parse(key,serialize(key,identity)),identity);
+          });
+          test('wrong assets, basis order and malformed coefficients are rejected',()=>{
+            const good=serialize(key,Float32Array.from([0,1,2]));
+            for(const edit of [(d:any)=>{d.model.sha256='b'.repeat(64)},(d:any)=>{d.model.indices.reverse()},(d:any)=>{d.model.names.reverse()},(d:any)=>{d.version=2},(d:any)=>{d.coefficients[1]='1'},(d:any)=>{d.coefficients[1]=4},(d:any)=>{d.coefficients.pop()},(d:any)=>{d.coefficients[1]=null}]){
+              const d=JSON.parse(good);edit(d);assert.throws(()=>parse(key,JSON.stringify(d)));
+            }
+            assert.throws(()=>parse(key,' '.repeat(MAX_PROFILE_BYTES+1)));
+            assert.throws(()=>serialize(key,Float32Array.from([0,NaN,0])));
+          });
+          TS
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("src/main.ts")
+          s=p.read_text()
+          def replace(old,new):
+              global s
+              if s.count(old)!=1:raise RuntimeError("Pinned source mismatch: "+old[:80])
+              s=s.replace(old,new)
+          replace("import { fitIdentity } from './fit.ts';","import { fitIdentity } from './fit.ts';\nimport {modelKey,serialize,parse,MAX_PROFILE_BYTES} from './beautyopt-profile.ts';")
+          # Range inputs round to step=.01; keep all coefficients exact when
+          # syncing the UI rather than dispatching input back into the model.
+          replace("    identityInputs.push(input);","    input.step = 'any';\n    identityInputs.push(input);")
+          replace("  fitButtons.append(drive);","""  fitButtons.append(drive);
+            const profileButtons=element('div','buttons');
+            panel.append(profileButtons);
+            const status=element('div',undefined,'Private face profile: local JSON only; no automatic storage.');
+            status.id='profile-status';
+            panel.append(status);
+            const save=element('button',undefined,'Save face profile');
+            const load=element('button',undefined,'Load face profile');
+            const file=element('input');
+            file.type='file';file.accept='.json,application/json';file.hidden=true;
+            profileButtons.append(save,load,file);
+            const key=modelKey(model);
+            function syncIdentity(){
+              identityInputs.forEach((input,i)=>{
+                input.value=String(state.identity[i]);
+                const readout=input.nextElementSibling;
+                if(readout)readout.textContent=state.identity[i].toFixed(2);
+              });
+              retargeter.setIdentity(state.identity);
+              invalidate();
+            }
+            save.addEventListener('click',async()=>{
+              const snapshot=Float32Array.from(state.identity);
+              try{
+                const data=serialize(await key,snapshot);
+                const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));
+                const a=document.createElement('a');a.href=url;a.download='beautyopt-face-profile.json';
+                a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+                status.textContent='Private face profile prepared. Keep it local.';
+              }catch(error){status.textContent='Profile export failed: '+String(error);}
+            });
+            load.addEventListener('click',()=>file.click());
+            file.addEventListener('change',async()=>{
+              const selected=file.files?.[0];file.value='';
+              if(!selected)return;
+              try{
+                if(selected.size>MAX_PROFILE_BYTES)throw Error('Profile too large');
+                const identity=parse(await key,await selected.text());
+                if(driving)stopDriving();
+                pip.stop();
+                state.identity.set(identity);
+                state.expression.fill(0);state.rotations.fill(0);state.correctives.fill(0);state.translation.fill(0);
+                syncIdentity();
+                status.textContent='Private face profile loaded.';
+              }catch(error){status.textContent='Profile import rejected: '+String(error);}
+            });""")
+          # Upstream stopDriving resets every slider, including identity.
+          # Preserve the fitted identity and keep retargeter in sync.
+          start=s.index("  const stopDriving = () => {")
+          end=s.index("  drive.addEventListener",start)
+          block=s[start:end]
+          old="    for (const slider of sliders) {"
+          if block.count(old)!=1:raise RuntimeError("Unexpected stopDriving implementation")
+          block=block.replace(old,old+"\n      if(identityInputs.includes(slider.input))continue;")
+          s=s[:start]+block+s[end:]
+          p.write_text(s)
+          PY
+      - name: Add neutral GNM GLB export using upstream Three.js
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          cat > src/beautyopt-glb.ts <<'TS'
+          import * as THREE from 'three';
+          import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
+          import type {GnmModel} from './gnm.ts';
+          export async function exportNeutralGlb(model:GnmModel,identity:Float32Array):Promise<ArrayBuffer>{
+            if(identity.length!==model.identityDim||!identity.every(v=>Number.isFinite(v)&&Math.abs(v)<=3))throw Error('Invalid identity');
+            const xyz=Float32Array.from(model.bindPose(identity,new Float32Array(model.expressionDim)));
+            if(xyz.length!==3*model.vertexCount||!xyz.every(Number.isFinite))throw Error('Invalid mesh');
+            // GNM's neutral coordinates are metre-scale, +Y up, +Z front,
+            // matching the existing viewer. No pose, expression, texture or
+            // raw identity parameters are embedded in the exported geometry.
+            const geometry=new THREE.BufferGeometry();
+            geometry.setAttribute('position',new THREE.BufferAttribute(xyz,3));
+            geometry.setIndex(new THREE.BufferAttribute(Uint16Array.from(model.triangles),1));
+            geometry.computeVertexNormals();
+            const material=new THREE.MeshStandardMaterial({color:0xc99983,roughness:0.9});
+            const mesh=new THREE.Mesh(geometry,material);
+            mesh.name='GNM neutral geometry';
+            try{
+              const out=await new GLTFExporter().parseAsync(mesh,{binary:true,onlyVisible:true});
+              if(!(out instanceof ArrayBuffer)||out.byteLength>40*1024*1024)throw Error('Invalid GLB output');
+              return out;
+            }finally{geometry.dispose();material.dispose();}
+          }
+          TS
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("src/main.ts")
+          s=p.read_text()
+          old="import {modelKey,serialize,parse,MAX_PROFILE_BYTES} from './beautyopt-profile.ts';"
+          assert s.count(old)==1
+          s=s.replace(old,old+"\nimport {exportNeutralGlb} from './beautyopt-glb.ts';")
+          old="    profileButtons.append(save,load,file);"
+          # Indentation in the temporary patch is not part of the contract.
+          if old not in s:old="profileButtons.append(save,load,file);"
+          assert s.count(old)==1
+          s=s.replace(old,old+"""
+              const exportGlb=element('button',undefined,'Export neutral GLB');
+              profileButtons.append(exportGlb);
+              exportGlb.addEventListener('click',async()=>{
+                const snapshot=Float32Array.from(state.identity);
+                exportGlb.disabled=true;
+                try{
+                  const buffer=await exportNeutralGlb(model,snapshot);
+                  const url=URL.createObjectURL(new Blob([buffer],{type:'model/gltf-binary'}));
+                  const a=document.createElement('a');a.href=url;a.download='beautyopt-neutral-face.glb';a.click();
+                  setTimeout(()=>URL.revokeObjectURL(url),30000);
+                  status.textContent='Private neutral GLB prepared. Keep it local.';
+                }catch(error){status.textContent='GLB export failed: '+String(error);}
+                finally{exportGlb.disabled=false;}
+              });
+          """)
+          p.write_text(s)
+          PY
+      - name: Locked JS dependencies, upstream tests and static build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          node --version
+          npm ci
+          npm run sync-assets
+          npm test
+          npm run build
+          test -s dist/index.html
+          test -s dist/assets/gnm_head.bin
+          test -s dist/assets/face_landmarker.task
+          du -sh dist
+      - name: Independent synthetic identity stress benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          cat > src/beautyopt-stress.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          import {GnmModel, type Manifest} from './gnm.ts';
+          import {fitIdentity, applySimilarity, fitSimilarity, choleskySolve, landmarksToModelAxes, type Landmark} from './fit.ts';
+          const manifest = JSON.parse(await readFile('public/assets/gnm_head.json','utf8')) as Manifest;
+          const data = await readFile('public/assets/gnm_head.bin');
+          const model = new GnmModel(manifest,data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength) as ArrayBuffer);
+          const corr = model.correspondence!;
+          const stride = model.vertexCount*3, aspect=1280/720;
+          const zero = new Float32Array(model.expressionDim);
+          let seed=20261211;
+          function uniform(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return (seed+0.5)/4294967296;}
+          function normal(){return Math.sqrt(-2*Math.log(uniform()))*Math.cos(2*Math.PI*uniform());}
+          const held=Array.from(new Set(Array.from(corr.vertices).filter((_,i)=>!corr.rigid[i])));
+          assert.ok(held.length>0);
+          function frame(truth:Float32Array,yaw:number,noise:number,depthScale:number):Landmark[]{
+            const pts=new Float64Array(corr.landmarks.length*3);
+            for(let i=0;i<corr.landmarks.length;i++)for(let a=0;a<3;a++){
+              let v=corr.reference[3*i+a];
+              for(let k=0;k<model.identityDim;k++)v+=truth[k]*model.identityBasis[k*stride+3*corr.vertices[i]+a];
+              pts[3*i+a]=v;
+            }
+            const c=Math.cos(yaw*Math.PI/180),q=Math.sin(yaw*Math.PI/180);
+            const placed=applySimilarity(pts,{scale:2.8,rotation:Float64Array.from([c,0,q,0,1,0,-q,0,c]),translation:Float64Array.from([aspect/2,-0.5,0])},new Float64Array(pts.length));
+            const out:Landmark[]=Array.from({length:Math.max(...corr.landmarks)+1},()=>({x:0,y:0,z:0}));
+            for(let i=0;i<corr.landmarks.length;i++)out[corr.landmarks[i]]={
+              x:placed[3*i]/aspect+noise*normal()/1280,
+              y:-placed[3*i+1]+noise*normal()/720,
+              z:-placed[3*i+2]*depthScale/aspect+noise*4*normal()/1280,
+            };
+            return out;
+          }
+          function average(fits:Float32Array[]){return Float32Array.from({length:model.identityDim},(_,k)=>fits.reduce((s,f)=>s+f[k],0)/fits.length);}
+          // Experimental shared-identity alternating fit. Reuse upstream similarity
+          // and Cholesky solvers; unlike averaging, accumulate camera-axis residuals.
+          // Pose step is unweighted (heuristic), coefficient step is ridge LS with
+          // camera-depth downweighting. No claim of globally optimal joint fit.
+          const active=Array.from(corr.rigid).flatMap((v,i)=>v?[i]:[]);
+          const indices=Uint16Array.from(active.map(i=>corr.landmarks[i]));
+          const dim=24, rows=3*active.length;
+          const base=new Float64Array(rows), basis=new Float64Array(rows*dim);
+          for(let i=0;i<active.length;i++)for(let a=0;a<3;a++){
+            const j=active[i],r=3*i+a;
+            base[r]=corr.reference[3*j+a];
+            for(let k=0;k<dim;k++)basis[r*dim+k]=model.identityBasis[k*stride+3*corr.vertices[j]+a];
+          }
+          function shared(frames:Landmark[][]){
+            const observed=frames.map(f=>landmarksToModelAxes(f,indices,aspect,new Float64Array(rows)));
+            const beta=new Float64Array(dim), current=new Float64Array(rows);
+            for(let iter=0;iter<4;iter++){
+              current.set(base);
+              for(let r=0;r<rows;r++)for(let k=0;k<dim;k++)current[r]+=basis[r*dim+k]*beta[k];
+              const H=new Float64Array(dim*dim),rhs=new Float64Array(dim),design=new Float64Array(dim);
+              for(const obs of observed){
+                const pose=fitSimilarity(current,obs);
+                assert.ok(Number.isFinite(pose.scale)&&pose.scale>1e-8);
+                const R=pose.rotation,t=pose.translation;
+                for(let i=0;i<active.length;i++)for(let a=0;a<3;a++){
+                  const w=a===2?0.1:1;
+                  let neutral=0;
+                  design.fill(0);
+                  for(let b=0;b<3;b++){
+                    neutral+=R[a*3+b]*base[3*i+b];
+                    for(let k=0;k<dim;k++)design[k]+=R[a*3+b]*basis[(3*i+b)*dim+k];
+                  }
+                  const target=(obs[3*i+a]-t[a])/pose.scale-neutral;
+                  for(let k=0;k<dim;k++){
+                    rhs[k]+=w*design[k]*target;
+                    for(let l=k;l<dim;l++)H[k*dim+l]+=w*design[k]*design[l];
+                  }
+                }
+              }
+              let trace=0;
+              for(let k=0;k<dim;k++){trace+=H[k*dim+k];for(let l=0;l<k;l++)H[k*dim+l]=H[l*dim+k];}
+              for(let k=0;k<dim;k++)H[k*dim+k]+=0.06*trace/dim;
+              const x=choleskySolve(H,rhs,dim);
+              for(let k=0;k<dim;k++){assert.ok(Number.isFinite(x[k]));beta[k]=Math.max(-3,Math.min(3,x[k]));}
+            }
+            const result=new Float32Array(model.identityDim);result.set(beta);return result;
+          }
+          function metrics(truth:Float32Array,estimate:Float32Array){
+            const a=Float32Array.from(model.bindPose(truth,zero)),b=model.bindPose(estimate,zero);
+            let sum=0,worst=0,h=0;
+            for(let i=0;i<model.vertexCount;i++){
+              const d=Math.hypot(a[3*i]-b[3*i],a[3*i+1]-b[3*i+1],a[3*i+2]-b[3*i+2])*1000;
+              sum+=d*d;worst=Math.max(worst,d);
+            }
+            for(const i of held)h+=1e6*((a[3*i]-b[3*i])**2+(a[3*i+1]-b[3*i+1])**2+(a[3*i+2]-b[3*i+2])**2);
+            const result={meshRms:Math.sqrt(sum/model.vertexCount),max:worst,nonRigidRms:Math.sqrt(h/held.length)};
+            assert.ok(Object.values(result).every(Number.isFinite));return result;
+          }
+          // Fixed held-out synthetic identities. No parameter tuning or claim of
+          // independent real-face data; generator shares the GNM basis and mapping.
+          const truths=Array.from({length:16},()=>Float32Array.from({length:model.identityDim},(_,k)=>k<40?Math.max(-2,Math.min(2,normal())):0));
+          for(const condition of [{name:'exact',noise:0,depthScale:1},{name:'jitter',noise:2,depthScale:1},{name:'jitter_depth_bias',noise:2,depthScale:0.85}]){
+            const rows=[];
+            for(let id=0;id<truths.length;id++){
+              const truth=truths[id];
+              const make=(yaw:number)=>frame(truth,yaw,condition.noise,condition.depthScale);
+              const frontFrame=make(0);
+              const repeatedFrames=[frontFrame,...Array.from({length:4},()=>make(0))];
+              const variedFrames=[frontFrame,...[-35,-20,20,35].map(make)];
+              const solve=(f:Landmark[])=>fitIdentity(model,f,aspect).identity;
+              const front=solve(frontFrame);
+              const repeated=average(repeatedFrames.map(solve)),varied=average(variedFrames.map(solve));
+              const row={id,template:metrics(truth,new Float32Array(model.identityDim)),single:metrics(truth,front),repeatedFront:metrics(truth,repeated),multiYawAverage:metrics(truth,varied),sharedSingle:metrics(truth,shared([frontFrame])),sharedRepeated:metrics(truth,shared(repeatedFrames)),sharedYaw:metrics(truth,shared(variedFrames))};
+              rows.push(row);
+              console.log('GNM_STRESS_CASE '+JSON.stringify({condition:condition.name,...row}));
+            }
+            const summary=Object.fromEntries(['template','single','repeatedFront','multiYawAverage','sharedSingle','sharedRepeated','sharedYaw'].map(method=>[method,Object.fromEntries(['meshRms','max','nonRigidRms'].map(metric=>[metric,rows.reduce((s,r)=>s+r[method][metric],0)/rows.length]))]));
+            console.log('GNM_STRESS_SUMMARY '+JSON.stringify({condition:condition.name,n:rows.length,summary}));
+          }
+          TS
+          node src/beautyopt-stress.ts
+          rm src/beautyopt-stress.ts
+      - name: Stage pinned BeautyOpt native viewer for GLB compatibility test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          git init beautyopt-viewer
+          git -C beautyopt-viewer fetch --depth=1 https://github.com/Fimalein/BeautyOpt.git 2d527d0f540c40a4aad1572723c3c065151cce5a
+          git -C beautyopt-viewer checkout --detach FETCH_HEAD
+          test "$(git -C beautyopt-viewer rev-parse HEAD)" = 2d527d0f540c40a4aad1572723c3c065151cce5a
+          dest="$RUNNER_TEMP/puppet/web_puppet/dist/beautyopt"
+          mkdir -p "$dest"
+          cp beautyopt-viewer/app/{viewer3d.html,viewer3d.js,glb-local.js,morph-controls.js} "$dest/"
+          bash beautyopt-viewer/tools/stage_three.sh "$dest"
+      - name: Stage local PC preview with notices and enforced CSP
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          dest="$RUNNER_TEMP/beautyopt-local-preview"
+          mkdir -p "$dest/site" "$dest/licenses" "$dest/source"
+          cp -a dist/. "$dest/site/"
+          # Do not distribute the unmodified camera tracker page or its entry
+          # point. The hardened GNM viewer is the only supported capture UI.
+          rm -f "$dest/site/tracker.html"
+          cp ../LICENSE "$dest/licenses/Puppet-Apache-2.0.txt"
+          cp "$RUNNER_TEMP/gnm/LICENSE" "$dest/licenses/GNM-Apache-2.0.txt"
+          cp -a src "$dest/source/"
+          cp index.html package.json package-lock.json vite.config.ts tsconfig.json "$dest/source/"
+          # Preserve npm dependency license/notice files, including nested deps.
+          python - "$dest" <<'PY'
+          import pathlib, shutil, sys
+          dest=pathlib.Path(sys.argv[1])
+          for p in pathlib.Path("node_modules").rglob("*"):
+              if p.is_file() and p.name.lower().startswith(("license","licence","notice","copying","third-party","third_party")):
+                  target=dest/"licenses"/p
+                  target.parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copy2(p,target)
+          PY
+          cp -a "$dest/site/beautyopt/vendor/three/LICENSE" "$dest/licenses/BeautyOpt-Three-r180-MIT.txt"
+          cat > "$dest/README.txt" <<'TXT'
+          BeautyOpt GNM local preview — EXPERIMENTAL
+          1. Extract the entire archive to a private local directory.
+          2. Open a terminal there with Python 3.10+ installed.
+             Windows: py -3 serve.py
+             macOS/Linux: python3 serve.py
+          3. Open http://127.0.0.1:8765/ in current Chrome or Edge.
+          4. Start camera, face forward neutrally, Fit identity, Stop camera.
+          5. Save face profile (JSON) or Export neutral GLB. Keep both private.
+             Open http://127.0.0.1:8765/beautyopt/viewer3d.html to load the GLB.
+          Stop server with Ctrl+C. Do not expose to the LAN or internet.
+          No cloud account or image upload required. CSP blocks external connections.
+          Approximate synthetic-model fit; no validated anatomical measurement.
+          No skin texture, hair or makeup reconstruction. Real cameras unvalidated.
+          Face profiles and meshes are sensitive derived personal data, not anonymous.
+          Browser downloads may go to a synced Downloads folder; choose private storage.
+          Sources and notices: see PROVENANCE.txt and licenses/. Modified upstream
+          camera lifecycle, profile persistence and GLB output by BeautyOpt.
+          TXT
+          cat > "$dest/PROVENANCE.txt" <<'TXT'
+          GNM Webcam Puppet (Apache-2.0):
+          https://github.com/edualvarado/gnm-webcam-puppet/tree/888b83dca52e16bb84841337ef27a0f93aff3640
+          GNM code and model weights (Apache-2.0):
+          https://github.com/google/GNM/tree/6a05f3d61b80f5d486a1587c180e56f306483cba
+          https://huggingface.co/google/gnm-v3
+          MediaPipe Face Landmarker bundle (Apache-2.0, exact model hash in model card):
+          https://huggingface.co/litert-community/MediaPipe-FaceLandmarker
+          https://github.com/google-ai-edge/mediapipe-samples/issues/407
+          https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+          MediaPipe runtime: https://github.com/google-ai-edge/mediapipe (Apache-2.0)
+          Three.js (MIT): https://github.com/mrdoob/three.js
+          BeautyOpt native viewer: https://github.com/Fimalein/BeautyOpt/tree/2d527d0f540c40a4aad1572723c3c065151cce5a
+          Changes and build recipe: https://github.com/Fimalein/BeautyOpt/pull/55
+          Modified source snapshot and dependency lockfile under source/.
+          TXT
+          (cd "$dest/site" && sha256sum assets/gnm_head.bin assets/gnm_head.json assets/face_landmarker.task) >> "$dest/PROVENANCE.txt"
+          cat > "$dest/serve.py" <<'PY'
+          import functools
+          import http.server
+          import pathlib
+          ROOT=pathlib.Path(__file__).resolve().parent/"site"
+          CSP="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-5ofpvxVlfjfLl2HabHI3myvhBlpBeaEb3J8JAsMbQOM='; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+          class LocalOnlyHandler(http.server.SimpleHTTPRequestHandler):
+              def end_headers(self):
+                  self.send_header("Content-Security-Policy",CSP)
+                  self.send_header("Cache-Control","no-store")
+                  self.send_header("X-Content-Type-Options","nosniff")
+                  self.send_header("Permissions-Policy","camera=(self), microphone=(), geolocation=()")
+                  super().end_headers()
+              def do_GET(self):
+                  if self.headers.get("Host")!=f"127.0.0.1:{self.server.server_port}":
+                      self.send_error(403);return
+                  super().do_GET()
+              def do_HEAD(self):
+                  if self.headers.get("Host")!=f"127.0.0.1:{self.server.server_port}":
+                      self.send_error(403);return
+                  super().do_HEAD()
+              def list_directory(self,path):
+                  self.send_error(403)
+                  return None
+          def server(port=8765):
+              return http.server.ThreadingHTTPServer(("127.0.0.1",port),functools.partial(LocalOnlyHandler,directory=str(ROOT)))
+          if __name__=="__main__":
+              with server() as httpd:
+                  print("Open http://127.0.0.1:8765/  (Ctrl+C to stop)")
+                  try:httpd.serve_forever()
+                  except KeyboardInterrupt:pass
+          PY
+          # Verify exact face-landmarker asset against upstream model card.
+          echo "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff  $dest/site/assets/face_landmarker.task" | sha256sum -c -
+          test -s "$dest/site/index.html"
+      - name: Offline-runtime browser smoke (synthetic camera)
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/gnm-venv/bin/activate"
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          cd "$RUNNER_TEMP/puppet/web_puppet/dist"
+          python - <<'PY'
+          import functools
+          import http.server
+          import threading
+          from playwright.sync_api import sync_playwright, expect
+          import importlib.util, os
+          from pathlib import Path
+          preview=Path(os.environ["RUNNER_TEMP"])/"beautyopt-local-preview"
+          spec=importlib.util.spec_from_file_location("preview_server",preview/"serve.py")
+          module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+          server=module.server(0)
+          threading.Thread(target=server.serve_forever, daemon=True).start()
+          base = f"http://127.0.0.1:{server.server_port}"
+          try:
+              with sync_playwright() as p:
+                  browser = p.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"])
+                  for viewport in ({"width":1280,"height":900}, {"width":390,"height":844}):
+                      context = browser.new_context(viewport=viewport, permissions=["camera"], service_workers="block")
+                      unexpected = []
+                      def guard(route):
+                          if route.request.url.startswith(base + "/"):
+                              route.continue_()
+                          else:
+                              unexpected.append(route.request.url)
+                              route.abort()
+                      context.route("**/*", guard)
+                      page = context.new_page()
+                      errors = []
+                      page.on("pageerror", lambda e: errors.append(str(e)))
+                      page.add_init_script("""
+                      window.cspBlocks = [];
+                      document.addEventListener('securitypolicyviolation', e => window.cspBlocks.push({directive:e.effectiveDirective,uri:e.blockedURI}));
+                      window.cameraCalls = 0;
+                      window.capturedTracks = [];
+                      const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+                      navigator.mediaDevices.getUserMedia = async constraints => {
+                        window.cameraCalls++;
+                        const stream = await original(constraints);
+                        window.capturedTracks.push(...stream.getTracks());
+                        return stream;
+                      };
+                      """)
+                      page.goto(base + "/index.html")
+                      expect(page.locator("#status")).to_contain_text("64 identity", timeout=60000)
+                      expect(page.locator("#cost")).to_contain_text("gpu dispatch", timeout=30000)
+                      assert page.evaluate("window.cameraCalls") == 0
+                      # Round trip all 64 coefficients, including those not
+                      # exposed as sliders, without requiring camera access.
+                      import json
+                      page.get_by_role("button",name="Random identity",exact=True).click()
+                      with page.expect_download() as download:
+                          page.get_by_role("button",name="Save face profile",exact=True).click()
+                      profile=json.loads(download.value.path().read_text())
+                      assert len(profile["coefficients"])==64
+                      assert any(abs(v)>0 for v in profile["coefficients"][8:])
+                      page.get_by_role("button",name="Reset",exact=True).click()
+                      file=page.locator('input[type="file"]')
+                      file.set_input_files({"name":"test.json","mimeType":"application/json","buffer":json.dumps(profile).encode()})
+                      expect(page.locator("#profile-status")).to_have_text("Private face profile loaded.")
+                      with page.expect_download() as second:
+                          page.get_by_role("button",name="Save face profile",exact=True).click()
+                      assert json.loads(second.value.path().read_text())==profile
+                      bad=json.loads(json.dumps(profile))
+                      bad["model"]["sha256"]="0"*64
+                      file.set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+                      expect(page.locator("#profile-status")).to_contain_text("Profile import rejected")
+                      with page.expect_download() as third:
+                          page.get_by_role("button",name="Save face profile",exact=True).click()
+                      assert json.loads(third.value.path().read_text())==profile
+                      assert page.evaluate("window.cameraCalls") == 0
+                      print("GNM_PROFILE_ROUNDTRIP",viewport,"64 coefficients preserved; incompatible model rejected")
+                      with page.expect_download() as exported:
+                          page.get_by_role("button",name="Export neutral GLB",exact=True).click()
+                      glb=exported.value.path().read_bytes()
+                      import struct
+                      assert struct.unpack_from("<III",glb)==(0x46546c67,2,len(glb))
+                      n,kind=struct.unpack_from("<II",glb,12)
+                      assert kind==0x4e4f534a
+                      doc=json.loads(glb[20:20+n])
+                      primitive=doc["meshes"][0]["primitives"][0]
+                      assert not doc.get("extensionsUsed") and not doc.get("images") and not primitive.get("targets")
+                      assert doc["accessors"][primitive["attributes"]["POSITION"]]["count"]>1000
+                      assert doc["accessors"][primitive["indices"]]["count"]>3000
+                      assert "coefficients" not in json.dumps(doc)
+                      # Reuse the actual pinned BeautyOpt viewer and its local
+                      # GLB validation/loader, not a mock or new viewer.
+                      native=context.new_page()
+                      native.on("pageerror",lambda e:errors.append(str(e)))
+                      native.goto(base+"/beautyopt/viewer3d.html")
+                      expect(native.locator("#viewer-status")).to_contain_text("合成サンプル",timeout=30000)
+                      native.locator("#local-file").set_input_files({"name":"neutral.glb","mimeType":"model/gltf-binary","buffer":glb})
+                      expect(native.locator("#viewer-status")).to_contain_text("ローカルGLB",timeout=30000)
+                      expect(native.locator("#morphs")).to_contain_text("操作可能なモーフターゲットはありません")
+                      native.click("#side")
+                      native.click("#front")
+                      native.click("#clear")
+                      expect(native.locator("#viewer-status")).to_have_text("モデル未選択")
+                      native.close()
+                      print("GNM_NATIVE_GLB",viewport,len(glb),"bytes; native viewer loaded and cleared")
+                      page.get_by_role("button", name="Start camera", exact=True).click()
+                      expect(page.get_by_role("button", name="Stop camera", exact=True)).to_be_visible(timeout=60000)
+                      assert page.evaluate("window.capturedTracks.some(t=>t.kind==='video'&&t.readyState==='live')")
+                      assert page.evaluate("window.capturedTracks.every(t=>t.kind==='video')")
+                      expect(page.locator("#pipStatus")).to_contain_text("no face", timeout=30000)
+                      page.get_by_role("button", name="Fit identity", exact=True).click()
+                      expect(page.locator("#verify")).to_contain_text("fit needs a detected face")
+                      if viewport["width"] == 1280:
+                          # Exercise a sustained session (periodic telemetry may
+                          # not be attempted in a short camera smoke test).
+                          page.wait_for_timeout(65000)
+                      assert page.evaluate("window.capturedTracks.some(t=>t.readyState==='live')")
+                      page.get_by_role("button", name="Stop camera", exact=True).click()
+                      expect(page.get_by_role("button", name="Start camera", exact=True)).to_be_visible()
+                      assert page.evaluate("window.capturedTracks.every(t=>t.readyState==='ended')")
+                      if viewport["width"] == 1280:
+                          page.get_by_role("button", name="Start camera", exact=True).click()
+                          expect(page.get_by_role("button", name="Stop camera", exact=True)).to_be_visible(timeout=60000)
+                          page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+                          expect(page.get_by_role("button", name="Start camera", exact=True)).to_be_visible()
+                          assert page.evaluate("window.capturedTracks.every(t=>t.readyState==='ended')")
+                      assert not errors, errors
+                      blocked=page.evaluate("window.cspBlocks")
+                      assert all(e["directive"]=="connect-src" and e["uri"] in ("https://odml.pa.googleapis.com", "https://odml.pa.googleapis.com/v1/log") for e in blocked),blocked
+                      print("GNM_CSP_BLOCKED "+str(blocked))
+                      assert not unexpected, unexpected
+                      print("GNM_BROWSER_SMOKE", viewport, "local model, fake camera, no-face gate and stop passed")
+                      context.close()
+                  browser.close()
+          finally:
+              server.shutdown()
+              server.server_close()
+          PY
+      - name: Render-to-landmark synthetic image diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/puppet/web_puppet"
+          source "$RUNNER_TEMP/gnm-venv/bin/activate"
+          cat > beautyopt-probe.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><title>GNM image probe</title><canvas id="view"></canvas><script type="module" src="/src/beautyopt-probe.ts"></script>
+          HTML
+          cat > src/beautyopt-probe.ts <<'TS'
+          import * as THREE from 'three';
+          import {FaceLandmarker, FilesetResolver} from '@mediapipe/tasks-vision';
+          import {loadGnmModel} from './gnm.ts';
+          import {fitIdentity, type Landmark} from './fit.ts';
+          import {FacePip} from './pip.ts';
+          import {FaceTracker, type FaceFrame} from './tracking.ts';
+          async function lifecycleProbe(){
+            const source=document.createElement('canvas');source.width=320;source.height=240;
+            const ctx=source.getContext('2d')!;
+            let tick=0;
+            const timer=setInterval(()=>{ctx.fillStyle=tick++%2?'#888':'#999';ctx.fillRect(0,0,320,240);},40);
+            const originalCreate=FaceTracker.create, originalMedia=navigator.mediaDevices.getUserMedia,originalPlay=HTMLMediaElement.prototype.play;
+            let detected=true, calls=0, closed=0, tracks:MediaStreamTrack[]=[];
+            const mock:FaceFrame={landmarks:Array.from({length:478},()=>({x:0.5,y:0.5,z:0,visibility:1})),blendshapes:new Map(),transform:null,gaze:null};
+            FaceTracker.create=async()=>({detect:()=>{calls++;return detected?mock:null;},close:()=>{closed++;}} as unknown as FaceTracker);
+            const make=()=>{const stream=source.captureStream(25);tracks.push(...stream.getTracks());return stream;};
+            navigator.mediaDevices.getUserMedia=async()=>make();
+            const pip=new FacePip(document.createElement('canvas'),{size:160});
+            const check=(ok:unknown,label:string)=>{if(!ok)throw Error('lifecycle: '+label);};
+            const until=async(fn:()=>boolean,label:string)=>{const start=performance.now();while(!fn()){if(performance.now()-start>8000)throw Error('timeout: '+label);await new Promise(r=>setTimeout(r,25));}};
+            try{
+              await pip.start();await until(()=>pip.latest!==null,'first face');
+              detected=false;const previous=calls;
+              await until(()=>calls>previous&&pip.latest===null,'face disappeared');
+              pip.stop();check(tracks.every(t=>t.readyState==='ended'),'stop tracks');
+              check(pip.latest===null,'stop clears face');
+              const before=closed;
+              HTMLMediaElement.prototype.play=async()=>{throw Error('synthetic play failure');};
+              let failed=false;try{await pip.start();}catch{failed=true;}
+              check(failed&&!pip.isRunning&&tracks.every(t=>t.readyState==='ended')&&closed>before,'play rejection cleans resources');
+              HTMLMediaElement.prototype.play=originalPlay;
+              let release:((stream:MediaStream)=>void)|undefined;
+              navigator.mediaDevices.getUserMedia=()=>new Promise<MediaStream>(resolve=>{release=resolve;});
+              const pending=pip.start().then(()=>false,()=>true);
+              await until(()=>!!release,'pending permission');
+              pip.stop();release!(make());check(await pending,'cancel rejects delayed start');
+              check(!pip.isRunning&&pip.latest===null&&tracks.every(t=>t.readyState==='ended'),'late stream disposed');
+              return {staleFaceCleared:true,playFailureReleased:true,latePermissionReleased:true};
+            }finally{
+              pip.stop();tracks.forEach(t=>t.stop());clearInterval(timer);
+              FaceTracker.create=originalCreate;navigator.mediaDevices.getUserMedia=originalMedia;HTMLMediaElement.prototype.play=originalPlay;
+            }
+          }
+          async function run(){
+            const model=await loadGnmModel('assets');
+            const corr=model.correspondence!;
+            const zero=new Float32Array(model.expressionDim);
+            const files=await FilesetResolver.forVisionTasks('mediapipe/wasm');
+            const detector=await FaceLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'assets/face_landmarker.task',delegate:'CPU'},runningMode:'IMAGE',numFaces:1});
+            const canvas=document.querySelector<HTMLCanvasElement>('#view')!;
+            const renderer=new THREE.WebGLRenderer({canvas,antialias:true,preserveDrawingBuffer:true});
+            renderer.setSize(640,640,false);
+            renderer.setClearColor(0xcccccc);
+            const scene=new THREE.Scene();
+            scene.add(new THREE.HemisphereLight(0xffffff,0x777777,2));
+            const light=new THREE.DirectionalLight(0xffffff,2);
+            light.position.set(0.3,0.5,1);scene.add(light);
+            const camera=new THREE.PerspectiveCamera(35,1,0.001,10);
+            const grouped=model.groupTrianglesByComponent();
+            const materials=model.manifest.model.componentNames.map(name=>new THREE.MeshStandardMaterial({color:/eye/i.test(name)?0xe2dfdc:/teeth/i.test(name)?0xe8ddd2:/tongue/i.test(name)?0xa75b56:0xc99983,roughness:0.9,side:THREE.DoubleSide}));
+            const geometry=new THREE.BufferGeometry();
+            geometry.setIndex(new THREE.BufferAttribute(grouped.indices,1));
+            for(const g of grouped.groups)geometry.addGroup(g.start,g.count,g.component);
+            const mesh=new THREE.Mesh(geometry,materials);scene.add(mesh);
+            function error(truth:Float32Array,estimate:Float32Array){
+              const a=Float32Array.from(model.bindPose(truth,zero)),b=model.bindPose(estimate,zero);
+              let sum=0;
+              for(let i=0;i<a.length;i++)sum+=(a[i]-b[i])**2;
+              const rms=1000*Math.sqrt(sum/model.vertexCount);
+              if(!Number.isFinite(rms))throw Error('nonfinite mesh error');return rms;
+            }
+            const cases=[[0,0,0,0],[1.2,-0.8,0.6,-0.4],[-0.6,1.3,-1.0,0.8]];
+            const results=[];
+            for(let id=0;id<cases.length;id++){
+              const truth=new Float32Array(model.identityDim);truth.set(cases[id]);
+              const vertices=Float32Array.from(model.bindPose(truth,zero));
+              geometry.setAttribute('position',new THREE.BufferAttribute(vertices,3));geometry.computeVertexNormals();geometry.computeBoundingSphere();
+              const box=new THREE.Box3();
+              for(const v of corr.vertices)box.expandByPoint(new THREE.Vector3(vertices[3*v],vertices[3*v+1],vertices[3*v+2]));
+              const center=box.getCenter(new THREE.Vector3());
+              const span=box.getSize(new THREE.Vector3());
+              const distance=Math.max(span.x,span.y)*0.82/Math.tan(35*Math.PI/360);
+              const fits:Float32Array[]=[];
+              const rows=[];
+              for(const yaw of [0,-20,20,-35,35]){
+                const a=yaw*Math.PI/180;
+                camera.position.copy(center).add(new THREE.Vector3(Math.sin(a)*distance,0,Math.cos(a)*distance));
+                camera.lookAt(center);renderer.render(scene,camera);
+                const detection=detector.detect(canvas).faceLandmarks[0];
+                if(!detection){rows.push({yaw,detected:false});continue;}
+                const landmarks:Landmark[]=detection.map(p=>({x:p.x,y:p.y,z:p.z}));
+                if(!landmarks.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z)))throw Error('nonfinite detection');
+                const fit=fitIdentity(model,landmarks,1);
+                fits.push(fit.identity);
+                rows.push({yaw,detected:true,meshRms:error(truth,fit.identity),landmarkRms:fit.rmsAfter});
+              }
+              const mean=fits.length?Float32Array.from({length:model.identityDim},(_,k)=>fits.reduce((s,f)=>s+f[k],0)/fits.length):null;
+              results.push({id,templateRms:error(truth,new Float32Array(model.identityDim)),detected:fits.length,rows,averageMeshRms:mean?error(truth,mean):null});
+            }
+            detector.close();geometry.dispose();materials.forEach(m=>m.dispose());renderer.dispose();
+            return results;
+          }
+          (window as any).probe=run().then(async results=>({results,lifecycle:await lifecycleProbe()})).catch(error=>({error:String(error)}));
+          TS
+          # Use the upstream Vite build and local assets; the temporary page
+          # is never published. Keep the original viewer/tracker inputs.
+          sed -i "/tracker: resolve(here, 'tracker.html'),/a\\        probe: resolve(here, 'beautyopt-probe.html')," vite.config.ts
+          npm run build
+          cd dist
+          python - <<'PY'
+          import http.server, threading, json
+          from playwright.sync_api import sync_playwright
+          class LocalOnlyHandler(http.server.SimpleHTTPRequestHandler):
+              def end_headers(self):
+                  self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-5ofpvxVlfjfLl2HabHI3myvhBlpBeaEb3J8JAsMbQOM='; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                  super().end_headers()
+          server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalOnlyHandler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          base=f"http://127.0.0.1:{server.server_port}"
+          try:
+              with sync_playwright() as p:
+                  browser=p.chromium.launch(args=["--enable-unsafe-swiftshader","--use-angle=swiftshader"])
+                  context=browser.new_context(service_workers="block")
+                  external=[]
+                  def guard(route):
+                      if route.request.url.startswith(base+"/"):
+                          route.continue_()
+                      else:
+                          external.append(route.request.url);route.abort()
+                  context.route("**/*",guard)
+                  page=context.new_page()
+                  page.add_init_script("""
+                  window.cspBlocks = [];
+                  document.addEventListener('securitypolicyviolation', e => window.cspBlocks.push({directive:e.effectiveDirective,uri:e.blockedURI}));
+                  """)
+                  page.goto(base+"/beautyopt-probe.html")
+                  page.wait_for_function("!!window.probe",timeout=60000)
+                  report=page.evaluate("window.probe")
+                  assert "error" not in report,report
+                  # Let asynchronous CSP violation events reach the listener.
+                  page.wait_for_timeout(1000)
+                  blocked=page.evaluate("window.cspBlocks")
+                  assert all(e["directive"]=="connect-src" and e["uri"] in ("https://odml.pa.googleapis.com", "https://odml.pa.googleapis.com/v1/log") for e in blocked),blocked
+                  print("GNM_RENDER_CSP_BLOCKED "+json.dumps(blocked))
+                  assert not external,external
+                  assert len(report["results"])==3,report
+                  assert all(report["lifecycle"].values()),report
+                  print("GNM_CAMERA_LIFECYCLE "+json.dumps(report["lifecycle"]))
+                  for row in report["results"]:
+                      print("GNM_RENDER_CASE "+json.dumps(row,allow_nan=False))
+                  detected=sum(r["detected"] for r in report["results"])
+                  print("GNM_RENDER_SUMMARY "+json.dumps({"detected":detected,"attempted":15,"status":"diagnostic_only" if detected else "inconclusive_no_detection"}))
+                  browser.close()
+          finally:
+              server.shutdown();server.server_close()
+          PY
+      - name: Upload tested local preview (no personal data)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: beautyopt-local-preview
+          path: ${{ runner.temp }}/beautyopt-local-preview/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Summarize scope
+        if: success()
+        run: |
+          echo 'Pinned-source export, upstream numerical tests, static build and synthetic-camera browser smoke passed. Physical cameras and human geometry remain unvalidated.' >> "$GITHUB_STEP_SUMMARY"
