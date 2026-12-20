@@ -129,6 +129,6 @@ Observations (synthetic geometry only, not realism or accuracy):
 - Anny self-fit control, and per-region residual maps (eyes, nose, lips, jaw) for the cross-model fit.
 - Decide the MVP combination (e.g. Anny or MHR body + GNM head with a neck-seam plan, or MHR LOD0 alone), with the owner.
 - Pin the GNM weights to a fixed revision instead of `main`.
-- Use Anny's calibrated shape distribution; map MHR scale parameters.
+- Use Anny's calibrated shape distribution. MHR scale parameters: mapped in [m14-mhr-controls.md](m14-mhr-controls.md).
 - Ethnicity mixing targets: excluded by the default phenotypes, and the probe asserts they are absent. They must stay out of any recommendation input.
 - No image fitting, real measurements, realism claims or redistribution. A license/notice review is required before any Pages integration.
