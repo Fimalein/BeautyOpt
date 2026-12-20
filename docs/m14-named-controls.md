@@ -91,4 +91,7 @@ The base bodies are new samples with their scales halved, which leaves room with
 
 ## Next (step 3)
 
+Implemented as a local tool: [m14-studio.md](m14-studio.md). The plan as written before that:
+
+
 A local PC tool (127.0.0.1 only) with named sliders for these seven measurements plus a separate neck length, the 20 head identity coefficients for the face, a distance-from-mean indicator and local profile save. Profiles stay on the user's machine and are never committed.

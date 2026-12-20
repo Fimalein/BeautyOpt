@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="studio-token" content="__STUDIO_TOKEN__">
+<title>BeautyOpt · MHR スタジオ（ローカル実験版）</title>
+<link rel="stylesheet" href="studio.css">
+<script type="importmap">__IMPORTMAP__</script>
+</head>
+<body>
+<main>
+<h1>MHR スタジオ（ローカル実験版）</h1>
+<p class="hint">このPCの中だけで動く体型・顔形状エディター。数値・プロファイル・書き出したモデルは外部へ送られない。体の寸法は個人情報になり得るので、公開や共有はしないこと。</p>
+<div class="layout">
+<div>
+<div id="stage" aria-label="3Dプレビュー"></div>
+<div class="actions">
+<button id="front" type="button">正面</button>
+<button id="side" type="button">横</button>
+<button id="reset" type="button">平均形状に戻す</button>
+<button id="profile-save" type="button">プロファイルを保存</button>
+<label class="file">プロファイルを読み込む <input id="profile-file" type="file" accept=".json,application/json"></label>
+<button id="export-lod1" type="button">GLB書き出し（LOD1）</button>
+<button id="export-lod0" type="button" hidden>GLB書き出し（LOD0・高精細）</button>
+</div>
+<p id="status" role="status">読み込み中…</p>
+<p id="distance" class="hint"></p>
+</div>
+<section>
+<h2>体型（計測値で指定）</h2>
+<p class="hint">1つ動かすと、他の6つが変わらないように体型を解き直す。関節と水平断面で測った幾何学的な目安で、採寸の規格値ではない（docs/m14-named-controls.md）。</p>
+<div id="body-controls"></div>
+<h2>首</h2>
+<div id="neck-control"></div>
+<h2>顔・頭部</h2>
+<p class="hint">MHR の頭部形状成分 20 個（統計的な主成分で、名前の付いた意味はまだない）。±3 が上流の目安範囲。</p>
+<button id="head-reset" type="button">頭部を平均に戻す</button>
+<div id="head-controls"></div>
+</section>
+</div>
+<p class="hint">見た目の良し悪しの評価や「理想形」への誘導はしない。形状は入力した値どおりに変わるだけ。モデル: Meta MHR v1.2.2（Apache-2.0）、3D表示: Three.js r180（MIT、<a href="vendor/three/LICENSE">license</a>）。</p>
+</main>
+<script type="module" src="studio.js"></script>
+</body>
+</html>
