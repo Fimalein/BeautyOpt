@@ -1,6 +1,6 @@
 # M14: named face measurement controls for MHR (Issue #58)
 
-Status: **diagnostic, local run; CI reproduction pending** (this line is updated once the `body-model-eval` workflow has run the probe). Synthetic parameters only. No images, no faces of real people, no meshes or assets uploaded.
+Status: **diagnostic; reproduced in CI**: run [50573377663](https://github.com/Fimalein/BeautyOpt/actions/runs/50573377663) (Python 3.12, torch 2.14.1+cpu) gave output identical to the local run (53 records, difference 0; 3 min 1 s in CI). Synthetic parameters only. No images, no faces of real people, no meshes or assets uploaded.
 
 - Probe: `tests/mhr_face_controls.py`.
 - Measurement code: `tools/mhr_face.py`, also used by the local studio ([m14-studio.md](m14-studio.md)).

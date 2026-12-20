@@ -1,6 +1,6 @@
 # M14 step 1: MHR named scale parameters and body identity (Issue #58)
 
-Status: **diagnostic map, local run; CI reproduction pending** (this line is updated once the `body-model-eval` workflow has run the probe). Synthetic parameters only. No measurements of real people, no images, no meshes or assets uploaded.
+Status: **diagnostic map; reproduced in CI**: run [50564999029](https://github.com/Fimalein/BeautyOpt/actions/runs/50564999029) (Python 3.12, torch 2.14.1+cpu) matched the local run on all 40 records, to within 1.1e-13 (floating point), and again in run [50573377663](https://github.com/Fimalein/BeautyOpt/actions/runs/50573377663). Synthetic parameters only. No measurements of real people, no images, no meshes or assets uploaded.
 
 Probe: `tests/mhr_controls_probe.py`, run by `.github/workflows/body-model-eval.yml` at the MHR pins listed in [m13-body-models.md](m13-body-models.md) (code v1.2.2 `137525d1`, converted LOD1 assets, Apache-2.0). Local run: Linux container, Python 3.13, CPU torch 2.14.1, MHR LOD1 (18,439 vertices), 2026-12-20.
 

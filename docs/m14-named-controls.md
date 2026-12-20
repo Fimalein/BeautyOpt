@@ -1,6 +1,6 @@
 # M14 step 2: named body measurement controls for MHR (Issue #58)
 
-Status: **diagnostic, local run; CI reproduction pending** (this line is updated once the `body-model-eval` workflow has run the probe). Synthetic parameters only. No measurements of real people, no images, no meshes or assets uploaded.
+Status: **diagnostic; reproduced in CI**: run [50568155037](https://github.com/Fimalein/BeautyOpt/actions/runs/50568155037) (Python 3.12, torch 2.14.1+cpu) gave output identical to the local run (34 records, difference 0). The step took 4 min 14 s in CI. The output matched again in [50571261769](https://github.com/Fimalein/BeautyOpt/actions/runs/50571261769), after the measurement code moved to `tools/mhr_measure.py`. Synthetic parameters only. No measurements of real people, no images, no meshes or assets uploaded.
 
 Probe: `tests/mhr_named_controls.py`, run by `.github/workflows/body-model-eval.yml` at the MHR pins in [m13-body-models.md](m13-body-models.md). Builds on step 1 ([m14-mhr-controls.md](m14-mhr-controls.md)). Local run: Linux container, Python 3.13, CPU torch 2.14.1, MHR LOD1, seed 20261220, about 4.3 minutes on CPU.
 

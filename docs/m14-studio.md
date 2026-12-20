@@ -1,6 +1,6 @@
 # M14 step 3: local MHR studio (Issue #58)
 
-Status: **experimental local tool, tested locally; CI reproduction pending** (this line is updated once the `body-model-eval` workflow has run `tests/mhr_studio_test.py`). It is an optional tool for the user's own PC. The 2D editor and the static Pages site are unchanged and do not depend on it.
+Status: **experimental local tool; test passed locally and in CI** (runs [50571261769](https://github.com/Fimalein/BeautyOpt/actions/runs/50571261769) and [50573377663](https://github.com/Fimalein/BeautyOpt/actions/runs/50573377663), headless Chromium on Ubuntu 24.04; the values matched the local run to under 1 µm). It is an optional tool for the user's own PC. The 2D editor and the static Pages site are unchanged and do not depend on it.
 
 ## What it is
 
