@@ -12,6 +12,8 @@ on:
       - 'tests/mhr_named_controls.py'
       - 'tests/mhr_studio_test.py'
       - 'tools/mhr_measure.py'
+      - 'tools/mhr_face.py'
+      - 'tests/mhr_face_controls.py'
       - 'tools/mhr_studio/**'
       - 'app/viewer3d*'
       - 'app/glb-local.js'
@@ -117,6 +119,12 @@ jobs:
           set -euo pipefail
           source "$RUNNER_TEMP/venv/bin/activate"
           python tests/mhr_named_controls.py --assets "$RUNNER_TEMP/mhr-assets/assets"
+      - name: M14 named face measurement controls (synthetic head samples)
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python tests/mhr_face_controls.py --assets "$RUNNER_TEMP/mhr-assets/assets"
       - name: M14 step 3 local MHR studio (server guards, solve, profile, GLB, browser)
         shell: bash
         run: |
@@ -171,4 +179,4 @@ jobs:
           python -m playwright install --with-deps chromium
           python tests/body_model_viewer.py anny="$RUNNER_TEMP/out/anny/neutral.glb" mhr="$RUNNER_TEMP/out/mhr/neutral.glb"
       - name: Summarize scope
-        run: echo 'Pinned Anny/MHR/GNM build, selected upstream tests, synthetic probe, gate-4 face detail, cross-model fit, MHR scale-parameter map, named measurement controls, local studio and viewer load passed. No image fitting, human geometry validation or redistribution approval.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'Pinned Anny/MHR/GNM build, selected upstream tests, synthetic probe, gate-4 face detail, cross-model fit, MHR scale-parameter map, named body and face controls, local studio and viewer load passed. No image fitting, human geometry validation or redistribution approval.' >> "$GITHUB_STEP_SUMMARY"

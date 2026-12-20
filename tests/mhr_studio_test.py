@@ -5,7 +5,8 @@ Usage: python tests/mhr_studio_test.py --assets MHR_ASSETS_DIR
 Starts tools/mhr_studio/server.py in-process on 127.0.0.1 with a small
 calibration in a temporary cache, then checks:
 - the local-only guards (Host, token, Origin, content type, LOD0 off);
-- a named control reaches its target and holds the others;
+- a named body control reaches its target and holds the others;
+- a named face control in natural and hold mode;
 - profile save/load round trip and refusal of a foreign model digest;
 - LOD1 GLB export;
 - the page in Chromium: loads, a slider edit solves, a profile downloads,
@@ -85,6 +86,29 @@ def http_checks(port, token, engine):
     assert err < 0.002 and drift < 0.003, (err, drift)
     assert request(port, "POST", "/api/solve", token=token, body={"targets": {"beauty": 1}})[0] == 400
 
+    # named face controls: natural (others follow correlations) and hold (others fixed)
+    for hold in (False, True):
+        before = json.loads(request(port, "GET", "/api/status", token=token)[1])["measurements"]
+        goal = before["mouthWidth"] + 0.002
+        code, body, _ = request(port, "POST", "/api/solve-face", token=token,
+                                body={"targets": {"mouthWidth": goal}, "hold": hold})
+        assert code == 200, body
+        state = json.loads(body)
+        m = state["measurements"]
+        others = {k: 1000 * abs(m[k] - before[k]) for k in studio.mf.FACE_MEASURES if k != "mouthWidth"}
+        # head shape moves the top of the head (stature); the studio re-solves the body afterwards
+        body_drift = max(abs(m[k] - before[k]) for k in studio.mm.CONTROLLED)
+        emit("face", {"control": "mouthWidth", "deltaMm": 2, "hold": hold, "targetErrMm": 1000 * abs(m["mouthWidth"] - goal),
+                      "otherFaceMaxChangeMm": max(others.values()), "bodyDriftMm": 1000 * body_drift,
+                      "statureChangeMm": 1000 * (m["stature"] - before["stature"]),
+                      "maxAbsHead": state["distance"]["maxAbsHead"],
+                      "bodyRestoreMaxErrMm": state["solve"]["bodyRestoreMaxErrMm"]})
+        assert abs(m["mouthWidth"] - goal) < 0.0005, m["mouthWidth"] - goal
+        assert body_drift < 0.0005, body_drift
+        if hold:
+            assert max(others.values()) < 0.5, others
+    assert request(port, "POST", "/api/solve-face", token=token, body={"targets": {"attractiveness": 1}})[0] == 400
+
     # head and neck, then profile round trip
     head = [0.0] * 20
     head[0], head[3] = 1.5, -1.0
@@ -125,10 +149,20 @@ def browser_checks(port):
         stature = page.get_by_role("spinbutton", name="身長 [cm]", exact=True)
         value = float(stature.input_value())
         stature.fill(f"{value + 4:.1f}")
-        stature.dispatch_event("change")
+        stature.press("Enter")
         expect(page.locator("#status")).to_contain_text("身長を変更", timeout=60000)
         reached = float(stature.input_value())
         assert abs(reached - (value + 4)) < 0.2, (value, reached)
+        mouth = page.get_by_role("spinbutton", name="口の幅（口角間） [mm]", exact=True)
+        before_mouth = float(mouth.input_value())
+        mouth.fill(f"{before_mouth + 2:.1f}")
+        mouth.press("Enter")
+        try:
+            expect(page.locator("#status")).to_contain_text("口の幅（口角間）を変更", timeout=60000)
+        except AssertionError:
+            raise AssertionError(f"status: {page.locator('#status').text_content()}") from None
+        after_mouth = float(mouth.input_value())
+        assert abs(after_mouth - (before_mouth + 2)) < 0.3, (before_mouth, after_mouth)
         with page.expect_download() as info:
             page.click("#profile-save")
         saved = json.loads(Path(info.value.path()).read_text())
@@ -136,7 +170,8 @@ def browser_checks(port):
         assert page.locator("#export-lod0").is_hidden()
         assert not errors, errors
         assert not external, external
-        emit("browser", {"statureCm": [value, reached], "profileDownloaded": True, "externalRequests": 0})
+        emit("browser", {"statureCm": [value, reached], "mouthWidthMm": [before_mouth, after_mouth],
+                         "profileDownloaded": True, "externalRequests": 0})
         browser.close()
 
 

@@ -33,10 +33,16 @@
 <div id="body-controls"></div>
 <h2>首</h2>
 <div id="neck-control"></div>
-<h2>顔・頭部</h2>
-<p class="hint">MHR の頭部形状成分 20 個（統計的な主成分で、名前の付いた意味はまだない）。±3 が上流の目安範囲。</p>
-<button id="head-reset" type="button">頭部を平均に戻す</button>
+<h2>顔（計測値で指定）</h2>
+<p class="hint">メッシュ上の目印の距離で測った幾何学的な目安（docs/m14-face-controls.md）。初期設定では、ほかの顔寸法は学習した相関に沿って自然に動く。チェックを入れると、ほかの9項目を固定する（そのぶん平均から離れやすい）。</p>
+<label class="check"><input id="face-hold" type="checkbox"> ほかの顔寸法を固定する</label>
+<div id="face-controls"></div>
+<button id="head-reset" type="button">顔・頭部を平均に戻す</button>
+<details>
+<summary>頭部の形状成分（上級者向け）</summary>
+<p class="hint">MHR の頭部形状成分 20 個（統計的な主成分で、名前の付いた意味はない）。±3 が上流の目安範囲。</p>
 <div id="head-controls"></div>
+</details>
 </section>
 </div>
 <p class="hint">見た目の良し悪しの評価や「理想形」への誘導はしない。形状は入力した値どおりに変わるだけ。モデル: Meta MHR v1.2.2（Apache-2.0）、3D表示: Three.js r180（MIT、<a href="vendor/three/LICENSE">license</a>）。</p>

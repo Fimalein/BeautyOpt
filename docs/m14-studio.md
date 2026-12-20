@@ -6,9 +6,13 @@ Status: **experimental local tool, tested locally; CI reproduction pending** (th
 
 A page served by a small Python server on `127.0.0.1`, for editing an MHR full-body mesh:
 
+- Edits are queued and run in order, so no slider change is dropped while another is computing.
 - **Body:** seven named measurement controls from step 2 ([m14-named-controls.md](m14-named-controls.md)): stature, crotch height, hip, waist and chest girth, shoulder width and arm length. Moving one re-solves the body so that the other six stay fixed. Each change takes up to 4 measured solve steps, about 0.3 s each on CPU.
 - **Neck:** `scale_neck_length` within its upstream limit (±0.4). It is kept separate because it is the only scale that moves the area under the jaw (step 1).
-- **Face and head:** the 20 MHR head identity coefficients, within ±3 (the README's typical range). They are unnamed statistical components; named face controls are not done yet.
+- **Face:** ten named face measurements ([m14-face-controls.md](m14-face-controls.md)), solved through the 20 MHR head identity coefficients within ±3 (the README's typical range).
+  - By default the mode is natural: the other face measurements follow the learned correlations. A checkbox switches to hold mode, which keeps the other nine fixed and moves further from the mean.
+  - After each face edit, the body is re-solved so the seven body measurements stay put, because head shape moves the top of the head.
+  - The raw coefficients are still available under an advanced fold.
 - **Distance from the mean:** the norm of the body identity, its largest component, and any scale at its limit. It is shown in red outside the sampled range, where the shape is less trustworthy.
 - **Profile save/load:** a JSON download to the user's own machine. It holds the format and version, the MHR asset digests, the body vector layout, the body vector, the head coefficients, the neck value and the measured values. Loading refuses a profile whose model digest or layout differs.
 - **GLB export:** a static mesh of the current shape, LOD1. LOD0 is available only when the server is started with `--lod0`, because it needs about 5.6 GB RAM and loads on the first export.
@@ -25,7 +29,7 @@ python tools/mhr_studio/server.py --assets /path/to/mhr-assets/assets --three ~/
 # open http://127.0.0.1:8890/
 ```
 
-The first start calibrates the controls on 160 synthetic bodies (about 40 s on CPU, estimated from about 0.25 s per measured body; not timed). It caches the regression coefficients under `~/.cache/beautyopt/mhr-studio/`; the cache key includes the asset digests. The cache holds only MHR-derived numbers, no user data.
+The first start calibrates the controls on 160 synthetic bodies and 120 synthetic heads (about 40 s on CPU, estimated from about 0.25 s per measured body; not timed). It caches the regression coefficients under `~/.cache/beautyopt/mhr-studio/`; the cache key includes the asset digests. The cache holds only MHR-derived numbers, no user data.
 
 ## Why not the upstream MHR web viewer
 
@@ -49,11 +53,13 @@ The plan in #58 was to build on MHR's own `web-viewer/`. That viewer evaluates `
 
 `tests/mhr_studio_test.py` runs in the `body-model-eval` workflow. It uses synthetic state only and a 64-body calibration.
 
-Local result (Linux container, Python 3.13, CPU torch 2.14.1, MHR LOD1, 2026-12-20; about 26 s):
+Local result (Linux container, Python 3.13, CPU torch 2.14.1, MHR LOD1, 2026-12-20; about 42 s):
 
 | Check | Result |
 | --- | --- |
 | Guards: missing or wrong token, foreign `Host`, rebinding `Host`, foreign `Origin`, non-JSON POST, `..` path, LOD0 off | all refused (8 checks) |
+| Mouth width +2 mm, natural / hold mode | target error < 0.01 mm both. Other face measurements change by up to 3.2 mm (natural) or 0.04 mm (hold). Largest head coefficient 0.39 (natural) or 1.46 (hold). Body measurements restored within 0.17 / 0.41 mm |
+| Mouth width +2 mm in the browser (Enter in the number field) | 54.0 → 56.0 mm |
 | Waist +30 mm from the mean | target error 0.21 mm, worst other drift 0.35 mm, 3 solve steps |
 | Head ±3 bound | head 9.0 refused |
 | Profile round trip (head, neck and waist set → reset → load) | vertices bit-identical |
@@ -68,6 +74,6 @@ The measurement code moved to `tools/mhr_measure.py`, shared with the step-2 pro
 
 - Rest pose only (A-pose), with no pose or expression controls. The GLB is a static mesh without a skeleton or skin weights.
 - With a 160-body calibration, the linear map is coarser than the step-2 evaluation (320 bodies). The measured solve steps make up for this, but very large jumps may stop at the best of 4 steps. The status line reports the remaining error.
-- Face controls are raw PCA components without names. Named face measurements (face width, nose, mouth, jaw) and per-region checks are still open (#58 step 2 list, MVP-2).
+- Named face controls use tracked mesh landmarks; their limits are in m14-face-controls.md. Per-region photo residuals are still open (MVP-2).
 - The measurements are geometric indicators (see step 2). They are not tape-measure values, clothing sizes or health information.
 - Tested with Chromium (headless, SwiftShader) only, on Linux only. Windows and macOS were not run.

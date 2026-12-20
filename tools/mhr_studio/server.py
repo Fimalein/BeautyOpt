@@ -21,8 +21,11 @@ Security model (single local user):
 - the page is served with a strict Content-Security-Policy (self only).
 
 Body controls are the seven named measurements of docs/m14-named-controls.md.
-Moving one solves for the other six to stay fixed. Head shape uses the 20
-unnamed MHR head identity coefficients, and neck length its own scale.
+Moving one solves for the other six to stay fixed. Face controls are the ten
+named face measurements of docs/m14-face-controls.md, solved through the 20
+MHR head identity coefficients. In the default "natural" mode the other face
+measurements follow the learned correlations; in "hold" mode they stay fixed.
+The raw head coefficients and the neck length scale are also editable.
 Nothing here scores or ranks appearance.
 """
 import argparse
@@ -41,11 +44,12 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+import mhr_face as mf  # noqa: E402
 import mhr_measure as mm  # noqa: E402
 
 PROFILE_FORMAT = "beautyopt.mhr-profile"
 PROFILE_VERSION = 1
-CALIBRATION_VERSION = 1
+CALIBRATION_VERSION = 2
 HEAD_DIMS = 20
 HEAD_LIMIT = 3.0  # MHR README: identity typical range -3..+3
 SOLVE_STEPS = 4
@@ -72,7 +76,8 @@ class StudioError(ValueError):
 
 
 class Engine:
-    def __init__(self, assets, cache_dir, calibration_samples=160, seed=20261220, allow_lod0=False, log=print):
+    def __init__(self, assets, cache_dir, calibration_samples=160, seed=20261220, allow_lod0=False, log=print,
+                 face_samples=120):
         self.assets = Path(assets)
         self.allow_lod0 = allow_lod0
         self.lock = threading.Lock()
@@ -80,27 +85,39 @@ class Engine:
         self.rig = mm.Rig(self.assets)
         self.model = {"mhr": "v1.2.2", "lod1Sha256": sha256(self.assets / "lod1.npz"),
                       "rigSha256": sha256(self.assets / "rig.npz")}
-        self._calibrate(Path(cache_dir), calibration_samples, seed, log)
+        self._calibrate(Path(cache_dir), calibration_samples, face_samples, seed, log)
         self.lod0 = None
         self.reset()
 
     # calibration: linear map from the normalised body vector to the measurements
-    def _calibrate(self, cache_dir, n, seed, log):
-        key = hashlib.sha256(json.dumps([CALIBRATION_VERSION, self.model, n, seed, mm.SCALES, mm.MEASURES]).encode()).hexdigest()[:16]
+    def _calibrate(self, cache_dir, n, n_face, seed, log):
+        key = hashlib.sha256(json.dumps([CALIBRATION_VERSION, self.model, n, n_face, seed, mm.SCALES, mm.MEASURES,
+                                         mf.FACE_MEASURES, mf.LANDMARKS]).encode()).hexdigest()[:16]
         path = cache_dir / f"mhr-calibration-{key}.npz"
         if path.exists():
             data = np.load(path)
-            coef, m = data["coef"], data["measurements"]
+            coef, m, face_coef, fm = data["coef"], data["measurements"], data["face_coef"], data["face_measurements"]
             log(f"Calibration loaded from {path}")
         else:
-            log(f"Calibrating named controls on {n} synthetic MHR bodies (one-off; cached) ...")
-            z = mm.sample(np.random.default_rng(seed), n)
+            log(f"Calibrating named controls on {n} synthetic MHR bodies and {n_face} heads (one-off; cached) ...")
+            rng = np.random.default_rng(seed)
+            z = mm.sample(rng, n)
             m, ok = mm.measure_batch(self.rig, z)
             z, m = z[ok], m[ok]
             coef, *_ = np.linalg.lstsq(np.hstack([np.ones((len(z), 1)), z]), m, rcond=None)
+            h = rng.standard_normal((n_face, HEAD_DIMS))
+            fm = []
+            for start in range(0, n_face, 32):
+                batch = h[start:start + 32]
+                verts = self.rig.forward(np.zeros((len(batch), 20 + len(mm.SCALES))), batch)[0]
+                fm += [[mf.measure_face(v, self.rig.faces)[k] for k in mf.FACE_MEASURES] for v in verts]
+            fm = np.array(fm)
+            face_coef, *_ = np.linalg.lstsq(np.hstack([np.ones((n_face, 1)), h]), fm, rcond=None)
             cache_dir.mkdir(parents=True, exist_ok=True)
-            np.savez(path, coef=coef, measurements=m)
+            np.savez(path, coef=coef, measurements=m, face_coef=face_coef, face_measurements=fm)
             log(f"Calibration cached at {path}")
+        self.face_A = face_coef[1:]  # (20, 10): d face measurement / d head coefficient
+        self.face_ranges = {k: [float(fm[:, i].min()), float(fm[:, i].max())] for i, k in enumerate(mf.FACE_MEASURES)}
         ctrl = [mm.MEASURES.index(k) for k in mm.CONTROLLED]
         A = coef[1:, ctrl]
         self.pinv = A @ np.linalg.inv(A.T @ A)
@@ -114,6 +131,7 @@ class Engine:
         v, j = self.rig.forward(z[None], head[None], neck)
         try:
             m = mm.measure(self.rig, v[0], j[0])
+            m.update(mf.measure_face(v[0], self.rig.faces))
         except AssertionError as e:
             raise StudioError(f"この形状では計測できない（{e}）。元の状態のまま。") from e
         self.z, self.head, self.neck, self.vertices, self.measured = z, head, float(neck), v[0], m
@@ -124,7 +142,7 @@ class Engine:
     def status(self, solve=None):
         identity = self.z[:20]
         return {
-            "measurements": {k: self.measured[k] for k in mm.MEASURES},
+            "measurements": {k: self.measured[k] for k in mm.MEASURES + mf.FACE_MEASURES},
             "valid": self.measured["valid"],
             "distance": {"identityNorm": float(np.linalg.norm(identity)), "maxAbsIdentity": float(np.abs(identity).max()),
                          "maxAbsHead": float(np.abs(self.head).max()),
@@ -144,26 +162,76 @@ class Engine:
                 if not np.isfinite(value) or not 0.05 <= value <= 3.0:
                     raise StudioError(f"{k} の値が範囲外（メートル単位）")
                 goal[mm.CONTROLLED.index(k)] = value
+            return self.status(self._solve_body(goal))
+
+    def _solve_body(self, goal):
+        """Measured solve of the body vector towards goal (7 body measurements). Lock held."""
+        start = (self.z, self.head, self.neck, self.vertices, self.measured)
+        best, steps = None, 0
+        z = self.z.copy()
+        for steps in range(1, SOLVE_STEPS + 1):
+            z = z - self.pinv @ (self._vector(self.measured) - goal)
+            z[20:] = np.clip(z[20:], -1.0, 1.0)
+            try:
+                self._apply(z, self.head, self.neck)
+            except StudioError:
+                break
+            err = float(np.abs(self._vector(self.measured) - goal).max())
+            if best is None or err < best[0]:
+                best = (err, self.z, self.head, self.neck, self.vertices, self.measured)
+            if err < SOLVE_TOL:
+                break
+        if best is None:
+            self.z, self.head, self.neck, self.vertices, self.measured = start
+            raise StudioError("この目標値では計測できる形状にならなかった。元の状態のまま。")
+        err, self.z, self.head, self.neck, self.vertices, self.measured = best
+        return {"steps": steps, "maxErrMm": 1000 * err}
+
+    def solve_face(self, targets, hold=False):
+        """Face measurements via the 20 head coefficients. hold=False (natural): only the
+        given measurements are constrained and the others follow the learned
+        correlations. hold=True: the other face measurements are kept fixed."""
+        unknown = set(targets) - set(mf.FACE_MEASURES)
+        if unknown or not targets:
+            raise StudioError(f"顔の計測名が不正: {sorted(unknown) or '空'}")
+        with self.lock:
+            names = list(mf.FACE_MEASURES) if hold else [k for k in mf.FACE_MEASURES if k in targets]
+            idx = [mf.FACE_MEASURES.index(k) for k in names]
+            goal = np.array([self.measured[k] for k in names])
+            for k, value in targets.items():
+                value = float(value)
+                if not np.isfinite(value) or not 0.001 <= value <= 0.5:
+                    raise StudioError(f"{k} の値が範囲外（メートル単位）")
+                goal[names.index(k)] = value
+            A = self.face_A[:, idx]
+            pinv = A @ np.linalg.inv(A.T @ A)
+            body_goal = self._vector(self.measured)
             start = (self.z, self.head, self.neck, self.vertices, self.measured)
-            best, steps = None, 0
-            z = self.z.copy()
+            best, steps, h = None, 0, self.head.copy()
             for steps in range(1, SOLVE_STEPS + 1):
-                z = z - self.pinv @ (self._vector(self.measured) - goal)
-                z[20:] = np.clip(z[20:], -1.0, 1.0)
+                h = np.clip(h - pinv @ (np.array([self.measured[k] for k in names]) - goal), -HEAD_LIMIT, HEAD_LIMIT)
                 try:
-                    self._apply(z, self.head, self.neck)
+                    self._apply(self.z, h, self.neck)
                 except StudioError:
                     break
-                err = float(np.abs(self._vector(self.measured) - goal).max())
+                err = float(np.abs(np.array([self.measured[k] for k in names]) - goal).max())
                 if best is None or err < best[0]:
                     best = (err, self.z, self.head, self.neck, self.vertices, self.measured)
-                if err < SOLVE_TOL:
+                if err < SOLVE_TOL / 5:
                     break
             if best is None:
                 self.z, self.head, self.neck, self.vertices, self.measured = start
                 raise StudioError("この目標値では計測できる形状にならなかった。元の状態のまま。")
             err, self.z, self.head, self.neck, self.vertices, self.measured = best
-            return self.status({"steps": steps, "maxErrMm": 1000 * err})
+            # head shape also moves the top of the head (stature) and the chin: restore the body measurements
+            try:
+                body = self._solve_body(body_goal)
+            except StudioError:
+                body = {"maxErrMm": None}
+            face_err = float(np.abs(np.array([self.measured[k] for k in names]) - goal).max())
+            clipped = bool((np.abs(self.head) >= HEAD_LIMIT - 1e-9).any())
+            return self.status({"steps": steps, "maxErrMm": 1000 * face_err, "mode": "hold" if hold else "natural",
+                                "headAtLimit": clipped, "bodyRestoreMaxErrMm": body["maxErrMm"]})
 
     def set_state(self, body=None, head=None, neck=None):
         with self.lock:
@@ -191,7 +259,7 @@ class Engine:
             return {"format": PROFILE_FORMAT, "version": PROFILE_VERSION, "model": self.model,
                     "bodyLayout": {"identity": 20, "scales": list(mm.SCALES), "scaleNormalisation": "value / upstream limit"},
                     "body": self.z.tolist(), "head": self.head.tolist(), "neck": self.neck,
-                    "measurementsM": {k: self.measured[k] for k in mm.CONTROLLED}}
+                    "measurementsM": {k: self.measured[k] for k in mm.CONTROLLED + mf.FACE_MEASURES}}
 
     def load_profile(self, p):
         if not isinstance(p, dict) or p.get("format") != PROFILE_FORMAT:
@@ -224,6 +292,7 @@ class Engine:
     def meta(self):
         return {
             "controls": [{"name": k, "label": LABELS[k], "range": self.ranges[k]} for k in mm.CONTROLLED],
+            "faceControls": [{"name": k, "label": mf.LABELS[k], "range": self.face_ranges[k]} for k in mf.FACE_MEASURES],
             "headDims": HEAD_DIMS, "headLimit": HEAD_LIMIT, "neckLimit": self.rig.neck_limit,
             "model": self.model, "lod0": self.allow_lod0, "vertices": int(self.vertices.shape[0]),
             "profileFormat": PROFILE_FORMAT, "profileVersion": PROFILE_VERSION,
@@ -325,6 +394,8 @@ def make_handler(engine, token, three_dir, csp, index_html):
                 path = urlsplit(self.path).path
                 if path == "/api/solve":
                     return self._json(200, engine.solve(data.get("targets") or {}))
+                if path == "/api/solve-face":
+                    return self._json(200, engine.solve_face(data.get("targets") or {}, bool(data.get("hold"))))
                 if path == "/api/state":
                     return self._json(200, engine.set_state(data.get("body"), data.get("head"), data.get("neck")))
                 if path == "/api/reset":

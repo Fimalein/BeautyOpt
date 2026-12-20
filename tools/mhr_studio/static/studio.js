@@ -5,7 +5,6 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 const token = document.querySelector('meta[name="studio-token"]').content;
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
-let busy = false;
 
 async function api(path, body) {
   const init = { headers: { "X-Studio-Token": token } };
@@ -65,6 +64,8 @@ async function loadVertices() {
 
 // controls
 const body = {};
+const faceCtl = {};
+const mm = (m) => (m * 1000).toFixed(1);
 const head = [];
 let neck = null;
 const cm = (m) => (m * 100).toFixed(1);
@@ -85,21 +86,30 @@ function row(parent, label, min, max, step) {
 
 function render(state) {
   for (const [name, c] of Object.entries(body)) c.set(cm(state.measurements[name]));
+  for (const [name, c] of Object.entries(faceCtl)) c.set(mm(state.measurements[name]));
   state.state.head.forEach((v, i) => head[i].set(v.toFixed(2)));
   neck.set(state.state.neck.toFixed(2));
   const d = state.distance;
-  const warn = d.maxAbsIdentity > 3 || d.maxAbsHead > 3 || d.scalesAtLimit.length > 0 || !state.valid;
+  const headAtLimit = d.maxAbsHead >= 2.999;
+  const warn = d.maxAbsIdentity > 3 || headAtLimit || d.scalesAtLimit.length > 0 || !state.valid;
   $("distance").className = warn ? "hint warn" : "hint";
   $("distance").textContent =
     `平均からの距離（体型成分のノルム）: ${d.identityNorm.toFixed(2)}、最大成分 ${d.maxAbsIdentity.toFixed(2)}` +
+    `、頭部成分の最大 ${d.maxAbsHead.toFixed(2)}` +
     (d.scalesAtLimit.length ? `、上下限に達したスケール: ${d.scalesAtLimit.join(", ")}` : "") +
+    (headAtLimit ? "、頭部成分が ±3 に達した（目標どおりにならないことがある）" : "") +
     (state.valid ? "" : "、計測の目印の順序が崩れている（値は参考外）") +
     (warn ? "。学習に使った範囲の外に出ていて、形の信頼性は低い。" : "");
 }
 
-async function update(promise, message) {
-  if (busy) return;
-  busy = true;
+let queue = Promise.resolve();
+function update(promise, message) {
+  // edits run one after another; none is dropped while another is computing
+  queue = queue.then(() => run(promise, message));
+  return queue;
+}
+
+async function run(promise, message) {
   document.body.setAttribute("aria-busy", "true");
   statusEl.textContent = "計算中…";
   try {
@@ -112,7 +122,6 @@ async function update(promise, message) {
     statusEl.textContent = `できなかった: ${e.message}`;
     try { render(await (await api("/api/status")).json()); } catch { /* keep UI */ }
   } finally {
-    busy = false;
     document.body.removeAttribute("aria-busy");
   }
 }
@@ -136,6 +145,13 @@ async function main() {
     r.range.addEventListener("change", () => commit(r.range));
     r.number.addEventListener("change", () => commit(r.number));
   }
+  for (const c of meta.faceControls) {
+    const r = row($("face-controls"), `${c.label} [mm]`, mm(c.range[0] - 0.003), mm(c.range[1] + 0.003), 0.1);
+    faceCtl[c.name] = r;
+    const commit = (el) => update(() => api("/api/solve-face", { targets: { [c.name]: Number(el.value) / 1000 }, hold: $("face-hold").checked }), `${c.label}を変更`);
+    r.range.addEventListener("change", () => commit(r.range));
+    r.number.addEventListener("change", () => commit(r.number));
+  }
   neck = row($("neck-control"), "首の長さ（上流スケール、上下限内）", -meta.neckLimit, meta.neckLimit, 0.01);
   for (const el of [neck.range, neck.number]) {
     el.addEventListener("change", () => update(() => api("/api/state", { neck: Number(el.value) }), "首の長さを変更"));
@@ -147,7 +163,7 @@ async function main() {
       el.addEventListener("change", () => update(() => api("/api/state", { head: head.map((h, j) => (j === i ? Number(el.value) : Number(h.number.value))) }), `頭部成分 ${i + 1} を変更`));
     }
   }
-  $("head-reset").addEventListener("click", () => update(() => api("/api/state", { head: head.map(() => 0) }), "頭部を平均に戻した"));
+  $("head-reset").addEventListener("click", () => update(() => api("/api/state", { head: head.map(() => 0) }), "顔・頭部を平均に戻した"));
   $("reset").addEventListener("click", () => update(() => api("/api/reset", {}), "平均形状に戻した"));
   $("front").addEventListener("click", () => view(false));
   $("side").addEventListener("click", () => view(true));

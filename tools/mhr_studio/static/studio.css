@@ -14,3 +14,6 @@ button,input{font:inherit}button{padding:6px 10px}
 .hint{font-size:.88rem;color:GrayText;line-height:1.5}
 .warn{color:#b3261e}
 @media(max-width:800px){.layout{grid-template-columns:1fr}#stage{height:50vh}}
+.check{display:flex;gap:6px;align-items:center;margin:8px 0}
+#face-controls{max-height:48vh;overflow:auto}
+details{margin-top:12px}summary{cursor:pointer}
