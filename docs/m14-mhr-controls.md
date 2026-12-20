@@ -56,7 +56,7 @@ Neutral girth indicators: chest72 1.006 m, waist62 1.013 m, hip52 1.095 m.
 - **Body identity does not change stature** (≤ 0.21 mm at +1). In MHR, stature comes from the named scale parameters and girth from identity, so these can become separate controls.
 - Coefficient 0 behaves like overall girth (all three levels grow). Coefficient 1 is mostly hip and coefficient 2 trades chest against hip. Coefficients 4–19 change the three section girths by ≤ 10 mm per unit, so they presumably encode local shape that these three sections do not capture. The probe does not show what they encode.
 - Body identity barely touches the face (≤ 0.006 mm) or the chin/neck band (≤ 0.6 mm).
-- The neutral waist62 indicator (1.013 m) is larger than chest72 (1.006 m). Fixed-fraction levels are not anatomical landmarks; at the mean shape, the 62 % level may fall at the belly rather than the natural waist. Step 2 should use landmark-based levels before naming a control "waist".
+- The neutral waist62 indicator (1.013 m) is larger than chest72 (1.006 m). Fixed-fraction levels are not anatomical landmarks; at the mean shape, the 62 % level may fall at the belly rather than the natural waist. Step 2 should use landmark-based levels before naming a control "waist". (Done in step 2: [m14-named-controls.md](m14-named-controls.md).)
 
 ## What this means for the MVP (#58)
 
