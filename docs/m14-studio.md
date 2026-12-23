@@ -74,6 +74,6 @@ The measurement code moved to `tools/mhr_measure.py`, shared with the step-2 pro
 
 - Rest pose only (A-pose), with no pose or expression controls. The GLB is a static mesh without a skeleton or skin weights.
 - With a 160-body calibration, the linear map is coarser than the step-2 evaluation (320 bodies). The measured solve steps make up for this, but very large jumps may stop at the best of 4 steps. The status line reports the remaining error.
-- Named face controls use tracked mesh landmarks; their limits are in m14-face-controls.md. Per-region photo residuals are still open (MVP-2).
+- Named face controls use tracked mesh landmarks; their limits are in m14-face-controls.md. Photo fitting was tested on synthetic renders and did not pass its gate, so the studio takes hand measurements only ([m14-photo-fit.md](m14-photo-fit.md)).
 - The measurements are geometric indicators (see step 2). They are not tape-measure values, clothing sizes or health information.
 - Tested with Chromium (headless, SwiftShader) only, on Linux only. Windows and macOS were not run.

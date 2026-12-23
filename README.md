@@ -37,6 +37,7 @@ Photo calibration, beauty knowledge, preference learning and 3D integration are 
 - [M14 step 2: MHR named body measurement controls (diagnostic)](docs/m14-named-controls.md)
 - [M14 step 3: local MHR studio (optional PC tool, experimental)](docs/m14-studio.md)
 - [M14: MHR named face measurement controls (diagnostic)](docs/m14-face-controls.md)
+- [M14: photo fitting on synthetic renders (gate not passed, not used)](docs/m14-photo-fit.md)
 
 - [Architecture and acceptance criteria](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)

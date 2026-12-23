@@ -19,6 +19,8 @@ Changes from tests/mhr_photo_fit_probe.py:
    Anny face is first registered with MHR (surface fit), so its landmarks
    can be expressed on the MHR surface.
 
+Result: not passed (19.2 % lower, 15 of 16 faces), see docs/m14-photo-fit.md.
+
 GNM is used only for the final numbers. The seed differs from the first
 probe, so these are not the faces reported before. Synthetic renders
 only; no photo of a person is read.
