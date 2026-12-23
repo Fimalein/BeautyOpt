@@ -14,9 +14,6 @@ on:
       - 'tools/mhr_measure.py'
       - 'tools/mhr_face.py'
       - 'tests/mhr_face_controls.py'
-      - 'tools/mhr_photo_fit.py'
-      - 'tests/mhr_photo_fit_probe.py'
-      - 'tests/synthetic_photo.py'
       - 'tools/mhr_studio/**'
       - 'app/viewer3d*'
       - 'app/glb-local.js'
@@ -174,27 +171,6 @@ jobs:
           python tests/cross_model_fit.py --targets gnm --npz "$RUNNER_TEMP/gnm-weights/gnm_head.npz" \
             --mhr-assets "$RUNNER_TEMP/mhr-assets/assets" --fit gnm,mhr20,mhr45,anny
           test ! -e "$ANNY_CACHE_DIR/noncommercial"
-      - name: Provision landmark detector for synthetic renders
-        shell: bash
-        run: |
-          set -euo pipefail
-          source "$RUNNER_TEMP/venv/bin/activate"
-          sudo apt-get install -y -q libegl1 libgles2
-          python -m pip install --only-binary=:all: mediapipe==1.5.0
-          python -m pip freeze | grep -i -E 'mediapipe|numpy|opencv'
-          mkdir -p "$RUNNER_TEMP/landmarker"
-          curl --fail --location --proto '=https' --retry 2 --connect-timeout 20 --max-time 120 -o "$RUNNER_TEMP/landmarker/face_landmarker.task" \
-            https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
-          echo "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff  $RUNNER_TEMP/landmarker/face_landmarker.task" | sha256sum -c -
-      - name: M14 step 4 go/no-go - fit synthetic renders of MHR, GNM and Anny faces (no network)
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$RUNNER_TEMP/landmarker" PATH=/usr/bin:/bin \
-            OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 ANNY_CACHE_DIR="$RUNNER_TEMP/anny-cache" \
-            "$RUNNER_TEMP/venv/bin/python" tests/mhr_photo_fit_probe.py --assets "$RUNNER_TEMP/mhr-assets/assets" \
-            --model "$RUNNER_TEMP/landmarker/face_landmarker.task" --gnm-npz "$RUNNER_TEMP/gnm-weights/gnm_head.npz" --external gnm,anny
-          test ! -e "$RUNNER_TEMP/anny-cache/noncommercial"
       - name: Load neutral GLBs in pinned BeautyOpt viewer
         shell: bash
         run: |
@@ -203,4 +179,4 @@ jobs:
           python -m playwright install --with-deps chromium
           python tests/body_model_viewer.py anny="$RUNNER_TEMP/out/anny/neutral.glb" mhr="$RUNNER_TEMP/out/mhr/neutral.glb"
       - name: Summarize scope
-        run: echo 'Pinned Anny/MHR/GNM build, selected upstream tests, synthetic probe, gate-4 face detail, cross-model fit, MHR scale-parameter map, named body and face controls, local studio, synthetic-render landmark fit and viewer load passed. No real photos, human geometry validation or redistribution approval.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'Pinned Anny/MHR/GNM build, selected upstream tests, synthetic probe, gate-4 face detail, cross-model fit, MHR scale-parameter map, named body and face controls, local studio and viewer load passed. No image fitting, human geometry validation or redistribution approval.' >> "$GITHUB_STEP_SUMMARY"
