@@ -1,0 +1,114 @@
+name: Photo fit evaluation (synthetic renders only, experimental)
+# Issue #58 step 4. Renders synthetic heads and fits MHR to detected landmarks.
+# No photo of a person, no deployment, no uploaded images, landmarks or meshes.
+on:
+  pull_request:
+    paths:
+      - 'tools/mhr_photo_fit.py'
+      - 'tools/mhr_measure.py'
+      - 'tools/mhr_face.py'
+      - 'tests/mhr_photo_fit_probe.py'
+      - 'tests/mhr_photo_fit_gate.py'
+      - 'tests/mhr_photo_fit_solver_test.py'
+      - 'tests/synthetic_photo.py'
+      - 'tests/cross_model_fit.py'
+      - 'tests/head_detail_probe.py'
+      - 'tests/body_model_probe.py'
+      - '.github/workflows/photo-fit-eval.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  photo-fit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:  # same pins as body-model-eval.yml
+      ANNY_SHA: 8f35dc2df1c4062fd2fae86734f9705de50c0c2b
+      MHR_SHA: 137525d1f27011afe65e475b9b3071518d43f954
+      MHR_RELEASE: v1.2.2
+      GNM_SHA: 6a05f3d61b80f5d486a1587c180e56f306483cba
+      TORCH_VERSION: 2.14.1
+      PIP_DISABLE_PIP_VERSION_CHECK: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch pinned upstream sources (no credentials)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for spec in anny:naver/anny:"$ANNY_SHA" mhr:facebookresearch/MHR:"$MHR_SHA" gnm:google/GNM:"$GNM_SHA"; do
+            IFS=: read -r dir remote sha <<< "$spec"
+            git init -q "$dir"
+            git -C "$dir" fetch -q --depth=1 "https://github.com/$remote.git" "$sha"
+            git -C "$dir" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
+          done
+      - name: Install CPU-only packages and the landmark detector
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -q libegl1 libgles2
+          python -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install "torch==$TORCH_VERSION" --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "$RUNNER_TEMP/anny"
+          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MHR=1.2.2 python -m pip install "$RUNNER_TEMP/mhr"
+          python -m pip install --no-deps "$RUNNER_TEMP/gnm"
+          python -m pip install absl-py etils immutabledict importlib_resources jaxtyping opt-einsum scipy "typeguard==2.13.3" tqdm
+          python -m pip install --only-binary=:all: mediapipe==1.5.0
+          python -m pip freeze
+      - name: Download and verify model assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/venv/bin/activate"
+          mkdir -p "$RUNNER_TEMP/mhr-assets" "$RUNNER_TEMP/gnm-weights" "$RUNNER_TEMP/landmarker"
+          cd "$RUNNER_TEMP/mhr-assets"
+          mhr-download-assets --release "$MHR_RELEASE" --lod 1 --dest .
+          sha256sum -c - <<'SUMS'
+          e8fa874ccdaa12a87ee830d5aac84581c68bde6dceb919836d75c39671c05724  mhr-assets-v1-common.zip
+          2ce8cb91de90873ec80813a0c587344738496819ba3f09fefbc5393c40dc6e2e  mhr-assets-v1-lod1.zip
+          cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  assets/LICENSE.txt
+          SUMS
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --max-time 600 -o gnm-weights/gnm_head.npz https://huggingface.co/google/gnm-v3/resolve/main/v3_0/gnm_head.npz
+          curl --fail --location --proto '=https' --retry 2 --connect-timeout 20 --max-time 120 -o landmarker/face_landmarker.task \
+            https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+          sha256sum -c - <<'SUMS'
+          2c2a86cfcc511bc636af4f1b5467b36c78fc0af36f9d65f72e28bb69ae62159d  gnm-weights/gnm_head.npz
+          64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff  landmarker/face_landmarker.task
+          SUMS
+      - name: Prepare Anny cache while the network is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANNY_CACHE_DIR="$RUNNER_TEMP/anny-cache"
+          "$RUNNER_TEMP/venv/bin/python" -c 'import anny; anny.Anny(local_changes="default")'
+          test ! -e "$ANNY_CACHE_DIR/noncommercial"
+      - name: Solver recovers known heads from exact landmarks
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/venv/bin/python" tests/mhr_photo_fit_solver_test.py --assets "$RUNNER_TEMP/mhr-assets/assets"
+      - name: Second gate - photos vs hand measurements alone on unseen GNM faces (no network)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$RUNNER_TEMP/landmarker" PATH=/usr/bin:/bin \
+            OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 ANNY_CACHE_DIR="$RUNNER_TEMP/anny-cache" \
+            "$RUNNER_TEMP/venv/bin/python" tests/mhr_photo_fit_gate.py --assets "$RUNNER_TEMP/mhr-assets/assets" \
+            --model "$RUNNER_TEMP/landmarker/face_landmarker.task" --gnm-npz "$RUNNER_TEMP/gnm-weights/gnm_head.npz"
+      - name: Go/no-go - fit synthetic renders of MHR, GNM and Anny faces (no network)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$RUNNER_TEMP/landmarker" PATH=/usr/bin:/bin \
+            OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 ANNY_CACHE_DIR="$RUNNER_TEMP/anny-cache" \
+            "$RUNNER_TEMP/venv/bin/python" tests/mhr_photo_fit_probe.py --assets "$RUNNER_TEMP/mhr-assets/assets" \
+            --model "$RUNNER_TEMP/landmarker/face_landmarker.task" --gnm-npz "$RUNNER_TEMP/gnm-weights/gnm_head.npz" --external gnm,anny
+          test ! -e "$RUNNER_TEMP/anny-cache/noncommercial"
