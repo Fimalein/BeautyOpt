@@ -8,6 +8,8 @@ on:
       - 'tools/mhr_measure.py'
       - 'tools/mhr_face.py'
       - 'tests/mhr_photo_fit_probe.py'
+      - 'tests/mhr_photo_fit_gate.py'
+      - 'tests/mhr_photo_fit_solver_test.py'
       - 'tests/synthetic_photo.py'
       - 'tests/cross_model_fit.py'
       - 'tests/head_detail_probe.py'
@@ -88,6 +90,19 @@ jobs:
           export ANNY_CACHE_DIR="$RUNNER_TEMP/anny-cache"
           "$RUNNER_TEMP/venv/bin/python" -c 'import anny; anny.Anny(local_changes="default")'
           test ! -e "$ANNY_CACHE_DIR/noncommercial"
+      - name: Solver recovers known heads from exact landmarks
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/venv/bin/python" tests/mhr_photo_fit_solver_test.py --assets "$RUNNER_TEMP/mhr-assets/assets"
+      - name: Second gate - photos vs hand measurements alone on unseen GNM faces (no network)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- env -i HOME="$RUNNER_TEMP/landmarker" PATH=/usr/bin:/bin \
+            OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 ANNY_CACHE_DIR="$RUNNER_TEMP/anny-cache" \
+            "$RUNNER_TEMP/venv/bin/python" tests/mhr_photo_fit_gate.py --assets "$RUNNER_TEMP/mhr-assets/assets" \
+            --model "$RUNNER_TEMP/landmarker/face_landmarker.task" --gnm-npz "$RUNNER_TEMP/gnm-weights/gnm_head.npz"
       - name: Go/no-go - fit synthetic renders of MHR, GNM and Anny faces (no network)
         shell: bash
         run: |

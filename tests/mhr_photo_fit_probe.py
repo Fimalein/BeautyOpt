@@ -200,7 +200,7 @@ def external(name, args, rng, pool, corr, x0, xb, neutral, basis, faces, inflati
         meshes = {"meanFace": neutral, "meanFaceScaledToWidth": neutral * w / width0}
         for key, views, width in (("front_only", 1, None), ("three_views", 3, None), ("front_only_width", 1, w), ("three_views_width", 3, w)):
             r = pf.fit(corr, x0, xb, [g[0] for g in got[:views]], [(SIZE - 1, SIZE - 1)] * views, distance=ASSUMED_DISTANCE,
-                       inflation=inflation, width=width, width_rows=(width0, grad))
+                       inflation=inflation, measured=None if width is None else np.array([width]), measure_rows=(np.array([width0]), grad[None]))
             meshes[key] = neutral + np.einsum("i,ivc->vc", r["coefficients"], basis)
         for key, mesh in meshes.items():
             rows[key].append(surface_error_mm(*visible(mesh, faces, prn), *goal))
@@ -256,7 +256,7 @@ def main():
     x0, xb = corr.points(neutral, drawn), corr.points(basis, drawn)
     widths = lambda c: measure_face(neutral + np.einsum("i,ivc->vc", c, basis), faces)["faceWidth"]  # noqa: E731
     grad = np.array([(widths(e) - widths(-e)) / 2 for e in np.eye(20)])
-    width_rows = (widths(np.zeros(20)), grad)
+    width_rows = (np.array([widths(np.zeros(20))]), grad[None])
     # Rasterise around the nose tip with the gate-4 window (tests/head_detail_probe.py).
     region = np.flatnonzero(hd.visible_vertices(hd.face_frame(neutral, LANDMARKS["prn"]), faces))
 
@@ -273,7 +273,7 @@ def main():
         w = measure_face(truth[name][s], faces)["faceWidth"] if use_width else None
         # Pixel centres are integers here, so the principal point is (SIZE-1)/2 up to the renderer's half pixel.
         return pf.fit(corr, x0, xb, uv, [(SIZE - 1, SIZE - 1)] * len(uv), distance=ASSUMED_DISTANCE,
-                      inflation=inflation, width=w, width_rows=width_rows)
+                      inflation=inflation, measured=None if w is None else np.array([w]), measure_rows=width_rows)
 
     shape = lambda c: neutral + np.einsum("i,ivc->vc", c, basis)  # noqa: E731
     score = {}
@@ -289,7 +289,7 @@ def main():
 
     base, scaled = [], []
     for v in truth["test"]:
-        k = measure_face(v, faces)["faceWidth"] / width_rows[0]
+        k = measure_face(v, faces)["faceWidth"] / width_rows[0][0]
         base.append(error_mm(neutral[region], v[region]))
         scaled.append(error_mm(neutral[region] * k, v[region]))
     emit("baseline", meanFaceMm=float(np.mean(base)), meanFaceScaledToWidthMm=float(np.mean(scaled)), cases=len(base), vertices=len(region))

@@ -16,7 +16,7 @@ Unknowns: head coefficients c (unit-variance prior, clipped to +-3), one
 focal length per shot set (free), and rotation + translation per view.
 Overall size and focal length cannot be separated from images alone, so
 camera distance gets a soft prior and absolute size comes from the
-coefficient prior, or from one tape measurement (face width) if given.
+coefficient prior, or from hand measurements (for example face width).
 """
 from dataclasses import dataclass
 
@@ -87,13 +87,13 @@ def initial_pose(x, uv, w, focal, size):
 
 
 def fit(corr, neutral, basis, uv, sizes, distance=1.5, distance_rel_sigma=0.15,
-        prior=1.0, inflation=1.0, width=None, width_rows=None, iterations=25):
+        prior=1.0, inflation=1.0, measured=None, measure_rows=None, iterations=25):
     """neutral (468, 3) and basis (20, 468, 3): landmark surface points in metres.
     uv: list of (468, 2) pixels; sizes: list of (width_px, height_px).
     inflation multiplies every landmark sigma: detector errors are correlated
     between neighbouring landmarks, so 468 points are not 468 independent facts.
-    width: optional measured face width in metres with width_rows = (value at
-    neutral, gradient (20,)) and a 1 mm sigma.
+    measured: optional hand measurements (m,) in metres, with measure_rows =
+    (values (m,) at c=0, gradient (m, 20)) and a 1 mm sigma each.
     Returns dict with coefficients, rotations, translations, focal, rmsMm."""
     n_views, k = len(uv), len(basis)
     c = np.zeros(k)
@@ -151,10 +151,10 @@ def fit(corr, neutral, basis, uv, sizes, distance=1.5, distance_rel_sigma=0.15,
             row = np.zeros((1, n))
             row[0, k + 1 + 6 * i + 5] = -1.0 / depth / distance_rel_sigma
             extra_j.append(row)
-        if width is not None:
-            extra_r.append([(width_rows[0] + width_rows[1] @ c - width) * 1000.0])
-            row = np.zeros((1, n))
-            row[0, :k] = width_rows[1] * 1000.0
+        if measured is not None:
+            extra_r.append((measure_rows[0] + measure_rows[1] @ c - measured) * 1000.0)
+            row = np.zeros((len(measured), n))
+            row[:, :k] = measure_rows[1] * 1000.0
             extra_j.append(row)
         res = np.concatenate(res + [np.ravel(q) for q in extra_r])
         return res, (np.vstack(rows + extra_j) if jac else None), sq
@@ -181,3 +181,12 @@ def fit(corr, neutral, basis, uv, sizes, distance=1.5, distance_rel_sigma=0.15,
             break
     return {"coefficients": c, "focal": float(np.exp(log_f)), "poses": poses,
             "rmsMm": float(np.sqrt(np.concatenate([q for q, _ in sq]).mean()))}
+
+
+def fit_measurements(measured, measure_rows, prior=1.0):
+    """Most probable coefficients from hand measurements alone (same prior and
+    1 mm sigma as in fit)."""
+    g = measure_rows[1] * 1000.0
+    k = g.shape[1]
+    r = (measured - measure_rows[0]) * 1000.0
+    return np.clip(np.linalg.solve(g.T @ g + np.eye(k) / prior ** 2, g.T @ r), -3.0, 3.0)
